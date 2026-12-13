@@ -1,0 +1,139 @@
+import type {
+  CompileResponse,
+  FileContentResponse,
+  ImageUploadResponse,
+  ProjectDetail,
+  ProjectFileMeta,
+  ProjectSummary
+} from "./types";
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try {
+      const payload = (await response.json()) as { detail?: string };
+      if (payload.detail) {
+        message = payload.detail;
+      }
+    } catch {
+      // Ignore non-JSON error bodies
+    }
+    throw new Error(message);
+  }
+  return (await response.json()) as T;
+}
+
+export async function listProjects(): Promise<ProjectSummary[]> {
+  return requestJson<ProjectSummary[]>("/api/projects");
+}
+
+export async function createProject(name: string): Promise<ProjectDetail> {
+  return requestJson<ProjectDetail>("/api/projects", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name })
+  });
+}
+
+export async function getProject(projectId: string): Promise<ProjectDetail> {
+  return requestJson<ProjectDetail>(`/api/projects/${encodeURIComponent(projectId)}`);
+}
+
+export async function deleteProject(projectId: string): Promise<void> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: "DELETE"
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to delete project (${response.status})`);
+  }
+}
+
+export async function readTextFile(
+  projectId: string,
+  path: string
+): Promise<FileContentResponse> {
+  return requestJson<FileContentResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/files/content?path=${encodeURIComponent(path)}`
+  );
+}
+
+export async function writeTextFile(
+  projectId: string,
+  path: string,
+  content: string
+): Promise<ProjectFileMeta> {
+  return requestJson<ProjectFileMeta>(
+    `/api/projects/${encodeURIComponent(projectId)}/files/content`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, content })
+    }
+  );
+}
+
+export async function deleteProjectFile(
+  projectId: string,
+  path: string
+): Promise<void> {
+  const response = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/files?path=${encodeURIComponent(path)}`,
+    { method: "DELETE" }
+  );
+  if (!response.ok) {
+    let message = `Failed to delete file (${response.status})`;
+    try {
+      const payload = (await response.json()) as { detail?: string };
+      if (payload.detail) message = payload.detail;
+    } catch {
+      // Ignore
+    }
+    throw new Error(message);
+  }
+}
+
+export async function uploadImage(
+  projectId: string,
+  file: File
+): Promise<ImageUploadResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return requestJson<ImageUploadResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/images`,
+    {
+      method: "POST",
+      body: formData
+    }
+  );
+}
+
+export async function compileProject(projectId: string): Promise<CompileResponse> {
+  return requestJson<CompileResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/compile`,
+    { method: "POST" }
+  );
+}
+
+export function rawFileUrl(projectId: string, path: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/files/raw?path=${encodeURIComponent(path)}`;
+}
+
+export function compiledPdfUrl(projectId: string, cacheBust: number): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/pdf?v=${cacheBust}`;
+}
+
+export function buildFigureSnippet(relativePath: string): string {
+  const fileName = relativePath.split("/").pop() || "figure";
+  const stem = fileName.replace(/\.[^.]+$/, "");
+  const caption = stem.replace(/[_-]+/g, " ").trim() || "Figure caption";
+  const label = stem.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "figure";
+  return [
+    "\\begin{figure}[htbp]",
+    "    \\centering",
+    `    \\includegraphics[width=0.8\\linewidth]{${relativePath}}`,
+    `    \\caption{${caption}}`,
+    `    \\label{fig:${label}}`,
+    "\\end{figure}"
+  ].join("\n");
+}

@@ -1,0 +1,783 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import CodeMirror, { ReactCodeMirrorRef } from "@uiw/react-codemirror";
+import { EditorView } from "@codemirror/view";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileCode2,
+  FilePlus2,
+  FolderPlus,
+  ImagePlus,
+  Loader2,
+  Play,
+  Plus,
+  Save,
+  Trash2,
+  X
+} from "lucide-react";
+import {
+  buildFigureSnippet,
+  compileProject,
+  compiledPdfUrl,
+  createProject,
+  deleteProject,
+  deleteProjectFile,
+  getProject,
+  listProjects,
+  rawFileUrl,
+  readTextFile,
+  uploadImage,
+  writeTextFile
+} from "./api";
+import { latexLanguage } from "./latexLanguage";
+import type {
+  CompileResponse,
+  ProjectDetail,
+  ProjectFileMeta,
+  ProjectSummary
+} from "./types";
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export default function App() {
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [currentProject, setCurrentProject] = useState<ProjectDetail | null>(null);
+  const [activeFilePath, setActiveFilePath] = useState<string>("main.tex");
+  const [editorValue, setEditorValue] = useState<string>("");
+  const [savedValue, setSavedValue] = useState<string>("");
+  const [loadingProject, setLoadingProject] = useState<boolean>(true);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [compiling, setCompiling] = useState<boolean>(false);
+  const [uploading, setUploading] = useState<boolean>(false);
+  const [compileResult, setCompileResult] = useState<CompileResponse | null>(null);
+  const [pdfVersion, setPdfVersion] = useState<number>(1);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+  const [bannerInfo, setBannerInfo] = useState<string | null>(null);
+
+  const [showNewProjectModal, setShowNewProjectModal] = useState<boolean>(false);
+  const [newProjectName, setNewProjectName] = useState<string>("");
+
+  const [showNewFileForm, setShowNewFileForm] = useState<boolean>(false);
+  const [newFileName, setNewFileName] = useState<string>("");
+
+  const editorRef = useRef<ReactCodeMirrorRef>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const isDirty = editorValue !== savedValue;
+
+  const textFiles = useMemo(
+    () => (currentProject?.files ?? []).filter((f) => f.kind === "text"),
+    [currentProject]
+  );
+
+  const figureFiles = useMemo(
+    () =>
+      (currentProject?.files ?? []).filter(
+        (f) => f.kind === "image" || f.kind === "pdf"
+      ),
+    [currentProject]
+  );
+
+  const openFile = useCallback(async (projectId: string, path: string) => {
+    const contentResp = await readTextFile(projectId, path);
+    setActiveFilePath(contentResp.path);
+    setEditorValue(contentResp.content);
+    setSavedValue(contentResp.content);
+  }, []);
+
+  const loadProject = useCallback(
+    async (projectId: string, targetFile?: string) => {
+      setLoadingProject(true);
+      setBannerError(null);
+      try {
+        const detail = await getProject(projectId);
+        setCurrentProject(detail);
+        setCompileResult(null);
+        if (detail.pdf_available) {
+          setPdfVersion((v) => v + 1);
+        }
+        const preferred =
+          targetFile ||
+          detail.files.find((f) => f.path === detail.main_file)?.path ||
+          detail.files.find((f) => f.kind === "text")?.path;
+        if (preferred) {
+          await openFile(detail.id, preferred);
+        } else {
+          setActiveFilePath("");
+          setEditorValue("");
+          setSavedValue("");
+        }
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : "Failed to load project.");
+      } finally {
+        setLoadingProject(false);
+      }
+    },
+    [openFile]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    async function bootstrap() {
+      try {
+        let list = await listProjects();
+        if (list.length === 0) {
+          const created = await createProject("My First Paper");
+          list = [created];
+        }
+        if (cancelled) return;
+        setProjects(list);
+        await loadProject(list[0].id);
+      } catch (err) {
+        if (!cancelled) {
+          setBannerError(
+            err instanceof Error ? err.message : "Unable to connect to backend API."
+          );
+          setLoadingProject(false);
+        }
+      }
+    }
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadProject]);
+
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    if (!currentProject || !activeFilePath) return true;
+    if (!isDirty) return true;
+    setSaving(true);
+    setBannerError(null);
+    try {
+      const updated = await writeTextFile(
+        currentProject.id,
+        activeFilePath,
+        editorValue
+      );
+      setSavedValue(editorValue);
+      setCurrentProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              files: prev.files.map((f) => (f.path === updated.path ? updated : f))
+            }
+          : prev
+      );
+      return true;
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to save file.");
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }, [activeFilePath, currentProject, editorValue, isDirty]);
+
+  const handleCompile = useCallback(async () => {
+    if (!currentProject) return;
+    setBannerError(null);
+    setBannerInfo(null);
+    const savedOk = await handleSave();
+    if (!savedOk) return;
+
+    setCompiling(true);
+    try {
+      const result = await compileProject(currentProject.id);
+      setCompileResult(result);
+      setCurrentProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              last_compile_status: result.status,
+              pdf_available: result.pdf_available
+            }
+          : prev
+      );
+      if (result.success) {
+        setPdfVersion((v) => v + 1);
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Compile request failed.");
+    } finally {
+      setCompiling(false);
+    }
+  }, [currentProject, handleSave]);
+
+  // Global Ctrl+S / Ctrl+Enter shortcuts
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        void handleSave();
+      } else if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        event.preventDefault();
+        void handleCompile();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleCompile, handleSave]);
+
+  const handleSelectFile = async (file: ProjectFileMeta) => {
+    if (!currentProject || file.path === activeFilePath) return;
+    if (isDirty) {
+      const savedOk = await handleSave();
+      if (!savedOk) return;
+    }
+    try {
+      await openFile(currentProject.id, file.path);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to open file.");
+    }
+  };
+
+  const handleCreateProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newProjectName.trim();
+    if (!trimmed) return;
+    setBannerError(null);
+    try {
+      const created = await createProject(trimmed);
+      const updatedList = await listProjects();
+      setProjects(updatedList);
+      setShowNewProjectModal(false);
+      setNewProjectName("");
+      await loadProject(created.id);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Could not create project.");
+    }
+  };
+
+  const handleDeleteCurrentProject = async () => {
+    if (!currentProject) return;
+    if (!window.confirm(`Delete project "${currentProject.name}" and all its files?`)) {
+      return;
+    }
+    try {
+      await deleteProject(currentProject.id);
+      let list = await listProjects();
+      if (list.length === 0) {
+        const created = await createProject("My First Paper");
+        list = [created];
+      }
+      setProjects(list);
+      await loadProject(list[0].id);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to delete project.");
+    }
+  };
+
+  const handleCreateTextFile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentProject) return;
+    let name = newFileName.trim();
+    if (!name) return;
+    if (!name.includes(".")) {
+      name = `${name}.tex`;
+    }
+    setBannerError(null);
+    try {
+      if (isDirty) {
+        await handleSave();
+      }
+      const starter =
+        name.endsWith(".bib")
+          ? "% Bibliography entries\n"
+          : `% ${name}\n`;
+      await writeTextFile(currentProject.id, name, starter);
+      const refreshed = await getProject(currentProject.id);
+      setCurrentProject(refreshed);
+      await openFile(currentProject.id, name);
+      setNewFileName("");
+      setShowNewFileForm(false);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to create file.");
+    }
+  };
+
+  const handleDeleteFile = async (path: string) => {
+    if (!currentProject) return;
+    try {
+      await deleteProjectFile(currentProject.id, path);
+      const refreshed = await getProject(currentProject.id);
+      setCurrentProject(refreshed);
+      if (activeFilePath === path) {
+        await openFile(currentProject.id, refreshed.main_file);
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Failed to delete file.");
+    }
+  };
+
+  const handleImageUpload = async (files: FileList | null) => {
+    if (!currentProject || !files || files.length === 0) return;
+    setUploading(true);
+    setBannerError(null);
+    setBannerInfo(null);
+    try {
+      const file = files[0];
+      const result = await uploadImage(currentProject.id, file);
+      const refreshed = await getProject(currentProject.id);
+      setCurrentProject(refreshed);
+      setBannerInfo(
+        `Uploaded ${result.file.path}. Click "Insert Figure" to add it to your document.`
+      );
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Image upload failed.");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  };
+
+  const insertSnippetAtCursor = (snippet: string) => {
+    const view = editorRef.current?.view;
+    if (view) {
+      const { from, to } = view.state.selection.main;
+      const prefix = from > 0 && editorValue[from - 1] !== "\n" ? "\n" : "";
+      const insertText = `${prefix}${snippet}\n`;
+      view.dispatch({
+        changes: { from, to, insert: insertText },
+        selection: { anchor: from + insertText.length }
+      });
+      view.focus();
+      return;
+    }
+    setEditorValue((prev) => `${prev.trimEnd()}\n\n${snippet}\n`);
+  };
+
+  const jumpToLine = async (filePath: string, lineNumber: number | null) => {
+    if (!currentProject) return;
+    const targetExists = currentProject.files.some(
+      (f) => f.path === filePath && f.kind === "text"
+    );
+    if (targetExists && filePath !== activeFilePath) {
+      if (isDirty) {
+        await handleSave();
+      }
+      await openFile(currentProject.id, filePath);
+    }
+    if (!lineNumber) return;
+    requestAnimationFrame(() => {
+      const view = editorRef.current?.view;
+      if (!view) return;
+      const clampedLine = Math.max(1, Math.min(lineNumber, view.state.doc.lines));
+      const lineInfo = view.state.doc.line(clampedLine);
+      view.dispatch({
+        selection: { anchor: lineInfo.from },
+        effects: EditorView.scrollIntoView(lineInfo.from, { y: "center" })
+      });
+      view.focus();
+    });
+  };
+
+  const renderStatusPill = () => {
+    if (compiling) {
+      return (
+        <span className="status-pill neutral">
+          <Loader2 size={13} className="spin" /> Compiling...
+        </span>
+      );
+    }
+    if (!compileResult) {
+      if (currentProject?.pdf_available) {
+        return <span className="status-pill success">PDF Ready</span>;
+      }
+      return <span className="status-pill neutral">Not compiled</span>;
+    }
+    if (compileResult.success) {
+      return (
+        <span className="status-pill success">
+          <CheckCircle2 size={13} /> Compiled ({compileResult.duration_ms} ms)
+        </span>
+      );
+    }
+    if (compileResult.status === "unavailable") {
+      return (
+        <span className="status-pill warning">
+          <AlertTriangle size={13} /> Compiler Missing
+        </span>
+      );
+    }
+    return (
+      <span className="status-pill error">
+        <AlertTriangle size={13} />{" "}
+        {compileResult.status === "timeout" ? "Timed Out" : "Compile Error"}
+      </span>
+    );
+  };
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar-left">
+          <div className="brand">
+            <span className="brand-badge">P</span>
+            <span>Prism LaTeX</span>
+          </div>
+
+          <select
+            className="project-select"
+            value={currentProject?.id ?? ""}
+            onChange={(e) => {
+              if (e.target.value) void loadProject(e.target.value);
+            }}
+            aria-label="Select project"
+          >
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setShowNewProjectModal(true)}
+          >
+            <FolderPlus size={15} />
+            New Project
+          </button>
+
+          {currentProject && (
+            <button
+              type="button"
+              className="btn btn-danger-ghost"
+              onClick={handleDeleteCurrentProject}
+              title="Delete project"
+            >
+              <Trash2 size={15} />
+            </button>
+          )}
+        </div>
+
+        <div className="topbar-right">
+          {renderStatusPill()}
+          <button
+            type="button"
+            className="btn"
+            disabled={!isDirty || saving || !currentProject}
+            onClick={() => void handleSave()}
+            title="Save (Ctrl+S)"
+          >
+            <Save size={15} />
+            {saving ? "Saving..." : isDirty ? "Save*" : "Saved"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={compiling || !currentProject}
+            onClick={() => void handleCompile()}
+            title="Compile (Ctrl+Enter)"
+          >
+            {compiling ? (
+              <Loader2 size={15} className="spin" />
+            ) : (
+              <Play size={15} />
+            )}
+            Compile
+          </button>
+          {currentProject?.pdf_available && (
+            <a
+              className="btn"
+              href={compiledPdfUrl(currentProject.id, pdfVersion)}
+              download={`${currentProject.name}.pdf`}
+            >
+              <Download size={15} />
+              PDF
+            </a>
+          )}
+        </div>
+      </header>
+
+      {bannerError && (
+        <div className="banner banner-error" role="alert">
+          <span>{bannerError}</span>
+          <button
+            type="button"
+            className="btn-danger-ghost"
+            onClick={() => setBannerError(null)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {bannerInfo && (
+        <div className="banner banner-info">
+          <span>{bannerInfo}</span>
+          <button
+            type="button"
+            className="btn-danger-ghost"
+            onClick={() => setBannerInfo(null)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      <main className="workspace">
+        <aside className="sidebar">
+          <div className="sidebar-section">
+            <div className="section-header">
+              <span>Project Files</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setShowNewFileForm((v) => !v)}
+              >
+                <FilePlus2 size={13} />
+                New
+              </button>
+            </div>
+
+            {showNewFileForm && (
+              <form className="inline-form" onSubmit={handleCreateTextFile}>
+                <input
+                  className="text-input"
+                  placeholder="sections/intro.tex"
+                  value={newFileName}
+                  onChange={(e) => setNewFileName(e.target.value)}
+                  autoFocus
+                />
+                <button type="submit" className="btn btn-primary btn-sm">
+                  Add
+                </button>
+              </form>
+            )}
+
+            <div className="file-list">
+              {textFiles.map((file) => (
+                <div
+                  key={file.id}
+                  className={`file-item ${
+                    file.path === activeFilePath ? "active" : ""
+                  }`}
+                  onClick={() => void handleSelectFile(file)}
+                >
+                  <span className="file-item-name" title={file.path}>
+                    <FileCode2 size={14} />
+                    {file.path}
+                  </span>
+                  {file.path !== currentProject?.main_file && (
+                    <button
+                      type="button"
+                      className="btn-danger-ghost"
+                      title={`Delete ${file.path}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteFile(file.path);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="sidebar-section">
+            <div className="section-header">
+              <span>figures/ ({figureFiles.length})</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={uploading || !currentProject}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {uploading ? (
+                  <Loader2 size={13} className="spin" />
+                ) : (
+                  <ImagePlus size={13} />
+                )}
+                Upload
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf"
+                style={{ display: "none" }}
+                onChange={(e) => void handleImageUpload(e.target.files)}
+              />
+            </div>
+
+            {figureFiles.length === 0 ? (
+              <p style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>
+                Upload PNG, JPG, or PDF figures. Filenames are automatically
+                sanitized for LaTeX.
+              </p>
+            ) : (
+              figureFiles.map((fig) => (
+                <div key={fig.id} className="figure-card">
+                  <div className="figure-row">
+                    {fig.kind === "image" && currentProject ? (
+                      <img
+                        className="figure-thumb"
+                        src={rawFileUrl(currentProject.id, fig.path)}
+                        alt={fig.path}
+                      />
+                    ) : (
+                      <div className="figure-pdf-thumb">PDF</div>
+                    )}
+                    <div className="figure-meta">
+                      <div className="figure-name" title={fig.path}>
+                        {fig.path.replace(/^figures\//, "")}
+                      </div>
+                      <div className="figure-size">
+                        {formatBytes(fig.size_bytes)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="figure-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ flex: 1, justifyContent: "center" }}
+                      onClick={() =>
+                        insertSnippetAtCursor(buildFigureSnippet(fig.path))
+                      }
+                    >
+                      <Plus size={13} />
+                      Insert Figure
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger-ghost btn-sm"
+                      title={`Delete ${fig.path}`}
+                      onClick={() => void handleDeleteFile(fig.path)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </aside>
+
+        <section className="editor-pane">
+          <div className="pane-header">
+            <span>
+              {activeFilePath || "No file selected"}
+              {isDirty ? " (unsaved)" : ""}
+            </span>
+            <span>Ctrl+S to save · Ctrl+Enter to compile</span>
+          </div>
+          <div className="editor-container">
+            {loadingProject ? (
+              <div className="empty-state">
+                <Loader2 size={24} className="spin" />
+                <span>Loading project...</span>
+              </div>
+            ) : (
+              <CodeMirror
+                ref={editorRef}
+                value={editorValue}
+                height="100%"
+                theme="dark"
+                extensions={[latexLanguage, EditorView.lineWrapping]}
+                onChange={(val) => setEditorValue(val)}
+              />
+            )}
+          </div>
+        </section>
+
+        <section className="preview-pane">
+          <div className="pane-header">
+            <span>PDF Preview</span>
+            {compileResult && <span>{compileResult.summary}</span>}
+          </div>
+
+          {compileResult && !compileResult.success && (
+            <div className="errors-panel">
+              {compileResult.errors.map((err, index) => (
+                <div
+                  key={`${err.file}-${err.line ?? "none"}-${index}`}
+                  className={`error-item ${err.line ? "error-item-clickable" : ""}`}
+                  onClick={() => void jumpToLine(err.file, err.line)}
+                  title={err.line ? `Jump to ${err.file} line ${err.line}` : undefined}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, marginBottom: 2 }}>
+                      {err.file}
+                    </div>
+                    <div style={{ color: "#fecaca" }}>{err.message}</div>
+                  </div>
+                  {err.line !== null && (
+                    <span className="error-line-badge">Line {err.line}</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {currentProject?.pdf_available ? (
+            <iframe
+              key={`${currentProject.id}-${pdfVersion}`}
+              className="pdf-frame"
+              src={compiledPdfUrl(currentProject.id, pdfVersion)}
+              title="Compiled PDF Preview"
+            />
+          ) : (
+            <div className="empty-state">
+              <Play size={28} />
+              <div style={{ fontWeight: 600, color: "var(--text-primary)" }}>
+                No PDF generated yet
+              </div>
+              <div style={{ maxWidth: 340, fontSize: 13 }}>
+                Edit your starter template on the left and click{" "}
+                <strong>Compile</strong> to generate your PDF preview.
+              </div>
+            </div>
+          )}
+        </section>
+      </main>
+
+      {showNewProjectModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowNewProjectModal(false)}
+        >
+          <form
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleCreateProject}
+          >
+            <h3 style={{ margin: 0, fontSize: 16 }}>Create New Project</h3>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+              Starts with a default article template, title block, equation
+              example, and bibliography stub.
+            </p>
+            <input
+              className="text-input"
+              placeholder="e.g. Research Notes"
+              value={newProjectName}
+              onChange={(e) => setNewProjectName(e.target.value)}
+              autoFocus
+            />
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setShowNewProjectModal(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary">
+                Create Project
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
