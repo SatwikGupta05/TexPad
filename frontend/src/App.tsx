@@ -31,6 +31,7 @@ import {
   writeTextFile
 } from "./api";
 import { latexLanguage } from "./latexLanguage";
+import PdfPreview from "./PdfPreview";
 import type {
   CompileResponse,
   ProjectDetail,
@@ -487,7 +488,7 @@ export default function App() {
           {currentProject?.pdf_available && (
             <a
               className="btn"
-              href={compiledPdfUrl(currentProject.id, pdfVersion)}
+              href={compiledPdfUrl(currentProject.id, pdfVersion, true)}
               download={`${currentProject.name}.pdf`}
             >
               <Download size={15} />
@@ -720,12 +721,7 @@ export default function App() {
           )}
 
           {currentProject?.pdf_available ? (
-            <iframe
-              key={`${currentProject.id}-${pdfVersion}`}
-              className="pdf-frame"
-              src={compiledPdfUrl(currentProject.id, pdfVersion)}
-              title="Compiled PDF Preview"
-            />
+            <PdfPreview url={compiledPdfUrl(currentProject.id, pdfVersion)} />
           ) : (
             <div className="empty-state">
               <Play size={28} />

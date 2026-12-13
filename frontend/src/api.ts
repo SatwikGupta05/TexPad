@@ -119,8 +119,13 @@ export function rawFileUrl(projectId: string, path: string): string {
   return `/api/projects/${encodeURIComponent(projectId)}/files/raw?path=${encodeURIComponent(path)}`;
 }
 
-export function compiledPdfUrl(projectId: string, cacheBust: number): string {
-  return `/api/projects/${encodeURIComponent(projectId)}/pdf?v=${cacheBust}`;
+export function compiledPdfUrl(
+  projectId: string,
+  cacheBust: number,
+  download = false
+): string {
+  const base = `/api/projects/${encodeURIComponent(projectId)}/pdf?v=${cacheBust}`;
+  return download ? `${base}&download=1` : base;
 }
 
 export function buildFigureSnippet(relativePath: string): string {

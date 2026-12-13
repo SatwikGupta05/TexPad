@@ -43,6 +43,15 @@ l.22 x_1 + y_2
     assert errors[0].message == "Missing $ inserted."
 
 
+def test_parse_tectonic_stderr_errors() -> None:
+    stderr = "error: bad.tex:3: Undefined control sequence\n"
+    errors = parse_latex_errors("", stderr, default_file="bad.tex")
+    assert len(errors) == 1
+    assert errors[0].file == "bad.tex"
+    assert errors[0].line == 3
+    assert errors[0].message == "Undefined control sequence"
+
+
 def test_compile_copies_only_current_project_files(tmp_path: Path) -> None:
     storage = LocalObjectStorage(tmp_path / "storage")
     storage.put_bytes("proj_a", "main.tex", b"\\documentclass{article}\\begin{document}A\\end{document}")
@@ -60,7 +69,10 @@ def test_compile_copies_only_current_project_files(tmp_path: Path) -> None:
         (work_dir / "main.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
         return MagicMock(returncode=0, stdout="", stderr="")
 
-    with patch("app.compiler.subprocess.run", side_effect=fake_run):
+    with (
+        patch("app.compiler.resolve_compiler_command", return_value=("latexmk", ["latexmk", "main.tex"])),
+        patch("app.compiler.subprocess.run", side_effect=fake_run),
+    ):
         result = compile_project(
             project_id="proj_a",
             main_file="main.tex",
@@ -79,9 +91,12 @@ def test_compile_timeout_returns_clean_status(tmp_path: Path) -> None:
     storage = LocalObjectStorage(tmp_path / "storage")
     storage.put_bytes("proj_loop", "main.tex", b"\\def\\a{\\a}\\a")
 
-    with patch(
-        "app.compiler.subprocess.run",
-        side_effect=subprocess.TimeoutExpired(cmd="latexmk", timeout=5),
+    with (
+        patch("app.compiler.resolve_compiler_command", return_value=("latexmk", ["latexmk", "main.tex"])),
+        patch(
+            "app.compiler.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(cmd="latexmk", timeout=5),
+        ),
     ):
         result = compile_project(
             project_id="proj_loop",
@@ -101,7 +116,7 @@ def test_compile_missing_binary_returns_unavailable(tmp_path: Path) -> None:
     storage = LocalObjectStorage(tmp_path / "storage")
     storage.put_bytes("proj_missing", "main.tex", b"\\documentclass{article}")
 
-    with patch("app.compiler.subprocess.run", side_effect=FileNotFoundError()):
+    with patch("app.compiler.resolve_compiler_command", return_value=None):
         result = compile_project(
             project_id="proj_missing",
             main_file="main.tex",

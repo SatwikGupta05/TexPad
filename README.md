@@ -6,7 +6,7 @@ A React (Vite) + FastAPI + SQLite + local object storage LaTeX editor implementi
 
 - **Python 3.11+**
 - **Node.js 20+**
-- **TeX Live or MiKTeX** with `latexmk` on your `PATH` for live PDF compilation. (Without `latexmk`, the editor, file tree, and image management still work, and clicking **Compile** reports that `latexmk` is missing.)
+- **Tectonic, TeX Live (`latexmk`), or MiKTeX (`pdflatex`)** on your `PATH` for live PDF compilation (auto-detected in order: `latexmk`, `tectonic`, `pdflatex`).
 
 ## Running locally
 

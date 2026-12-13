@@ -504,6 +504,7 @@ def get_compiled_pdf(
     project_id: str,
     settings: Annotated[Settings, Depends(get_settings)],
     storage: Annotated[LocalObjectStorage, Depends(get_storage)],
+    download: bool = False,
 ) -> Response:
     with get_connection(settings.db_path) as conn:
         proj = _require_project(conn, project_id)
@@ -518,11 +519,12 @@ def get_compiled_pdf(
     safe_name = "".join(
         ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in proj["name"]
     ).strip("_") or "document"
+    disposition = "attachment" if download else "inline"
     return Response(
         content=pdf_path.read_bytes(),
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'inline; filename="{safe_name}.pdf"',
+            "Content-Disposition": f'{disposition}; filename="{safe_name}.pdf"',
             "Cache-Control": "no-store",
         },
     )

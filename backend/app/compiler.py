@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -12,8 +13,9 @@ from .schemas import CompileErrorItem, CompileResponse
 from .storage import LocalObjectStorage
 
 # Matches `-file-line-error` output like: ./main.tex:14: Undefined control sequence.
+# and Tectonic stderr lines like: error: main.tex:14: Undefined control sequence
 _FILE_LINE_ERR_RE = re.compile(
-    r"^(?:\./)?([^\n:]+?\.(?:tex|bib|sty|cls)):(\d+):\s*(.+)$"
+    r"^(?:error:\s*)?(?:\./)?([^\n:]+?\.(?:tex|bib|sty|cls)):(\d+):\s*(.+)$"
 )
 # Matches classic TeX `! Error message` and subsequent `l.14 ...`
 _CLASSIC_BANG_RE = re.compile(r"^!\s+(.+)$")
@@ -86,6 +88,67 @@ def parse_latex_errors(
     return errors
 
 
+def resolve_compiler_command(
+    configured_bin: str, main_file: str
+) -> tuple[str, list[str]] | None:
+    """Resolve an available LaTeX compiler command (latexmk, tectonic, or pdflatex)."""
+
+    def _find_bin(name: str) -> str | None:
+        found = shutil.which(name)
+        if found:
+            return found
+        if name == "tectonic":
+            scoop_shim = Path.home() / "scoop" / "shims" / "tectonic.exe"
+            if scoop_shim.is_file():
+                return str(scoop_shim)
+        return None
+
+    def _build_cmd(kind: str, exe: str) -> tuple[str, list[str]]:
+        if kind == "tectonic":
+            return (
+                "tectonic",
+                [exe, "-X", "compile", main_file, "--keep-logs", "--untrusted"],
+            )
+        if kind == "pdflatex":
+            return (
+                "pdflatex",
+                [
+                    exe,
+                    "-interaction=nonstopmode",
+                    "-file-line-error",
+                    "-no-shell-escape",
+                    main_file,
+                ],
+            )
+        return (
+            "latexmk",
+            [
+                exe,
+                "-pdf",
+                "-interaction=nonstopmode",
+                "-file-line-error",
+                "-no-shell-escape",
+                main_file,
+            ],
+        )
+
+    configured_lower = Path(configured_bin).stem.lower()
+    if configured_exe := _find_bin(configured_bin):
+        if "tectonic" in configured_lower:
+            return _build_cmd("tectonic", configured_exe)
+        if "pdflatex" in configured_lower:
+            return _build_cmd("pdflatex", configured_exe)
+        return _build_cmd("latexmk", configured_exe)
+
+    # Auto-fallback when default 'latexmk' is not installed
+    if configured_lower == "latexmk":
+        for candidate in ("tectonic", "pdflatex"):
+            if exe := _find_bin(candidate):
+                return _build_cmd(candidate, exe)
+
+    return None
+
+
 def compile_project(
     project_id: str,
     main_file: str,
@@ -94,7 +157,7 @@ def compile_project(
     latexmk_bin: str,
     timeout_seconds: int,
 ) -> CompileResponse:
-    """Copy only the current project's files to a temp directory and run latexmk."""
+    """Copy only the current project's files to a temp directory and compile to PDF."""
     start = time.monotonic()
     pdf_dest = storage.compiled_pdf_path(project_id)
 
@@ -120,14 +183,31 @@ def compile_project(
                 pdf_available=pdf_dest.is_file(),
             )
 
-        cmd = [
-            latexmk_bin,
-            "-pdf",
-            "-interaction=nonstopmode",
-            "-file-line-error",
-            "-no-shell-escape",
-            main_file,
-        ]
+        resolved = resolve_compiler_command(latexmk_bin, main_file)
+        if resolved is None:
+            duration_ms = int((time.monotonic() - start) * 1000)
+            return CompileResponse(
+                success=False,
+                status="unavailable",
+                summary=(
+                    f"No LaTeX compiler ('{latexmk_bin}', 'tectonic', or 'pdflatex') "
+                    "was found on this system."
+                ),
+                errors=[
+                    CompileErrorItem(
+                        file=main_file,
+                        line=None,
+                        message=(
+                            f"LaTeX compiler '{latexmk_bin}' (or 'tectonic' / 'pdflatex') "
+                            "is not installed or not on PATH."
+                        ),
+                    )
+                ],
+                duration_ms=duration_ms,
+                pdf_available=pdf_dest.is_file(),
+            )
+
+        compiler_name, cmd = resolved
 
         try:
             proc = subprocess.run(
@@ -145,14 +225,14 @@ def compile_project(
                 success=False,
                 status="unavailable",
                 summary=(
-                    f"Compiler '{latexmk_bin}' was not found on this system. "
-                    "Install TeX Live or MiKTeX (with latexmk) to enable PDF compilation."
+                    f"Compiler '{compiler_name}' was not found on this system. "
+                    "Install Tectonic, TeX Live, or MiKTeX to enable PDF compilation."
                 ),
                 errors=[
                     CompileErrorItem(
                         file=main_file,
                         line=None,
-                        message=f"LaTeX compiler '{latexmk_bin}' is not installed or not on PATH.",
+                        message=f"LaTeX compiler '{compiler_name}' is not installed or not on PATH.",
                     )
                 ],
                 duration_ms=duration_ms,
