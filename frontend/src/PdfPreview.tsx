@@ -230,14 +230,17 @@ export default function PdfPreview({ url, onPageClick }: PdfPreviewProps) {
   return (
     <div className="pdf-viewer-root">
       <div className="pdf-toolbar">
-        <span className="pdf-page-count">
-          {numPages > 0 ? `${numPages} page${numPages > 1 ? "s" : ""}` : "PDF"}
-          {" · Click text to jump to source"}
-        </span>
-        <div className="pdf-zoom-controls">
+        <div className="pdf-toolbar-left">
+          <span className="pdf-toolbar-title">Preview</span>
+          <span className="pdf-toolbar-meta">
+            {numPages > 0 ? `${numPages} page${numPages > 1 ? "s" : ""}` : "Loading"}
+            {" · Click text to jump"}
+          </span>
+        </div>
+        <div className="pdf-zoom-segmented" role="group" aria-label="PDF zoom">
           <button
             type="button"
-            className="btn btn-sm"
+            className="pdf-zoom-btn"
             onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
             title="Zoom out"
           >
@@ -246,7 +249,7 @@ export default function PdfPreview({ url, onPageClick }: PdfPreviewProps) {
           <span className="pdf-zoom-label">{Math.round(zoom * 100)}%</span>
           <button
             type="button"
-            className="btn btn-sm"
+            className="pdf-zoom-btn"
             onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))}
             title="Zoom in"
           >

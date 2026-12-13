@@ -7,17 +7,11 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  Download,
   FileCode2,
-  FilePlus2,
-  FolderPlus,
   Home,
-  ImagePlus,
   Loader2,
-  Pencil,
   Play,
   Plus,
-  Save,
   Trash2,
   X
 } from "lucide-react";
@@ -1001,35 +995,39 @@ export default function App() {
   const renderStatusPill = () => {
     if (compiling) {
       return (
-        <span className="status-pill neutral">
-          <Loader2 size={13} className="spin" /> Compiling...
+        <span className="status-indicator is-active">
+          <Loader2 size={12} className="spin" /> Compiling
         </span>
       );
     }
     if (!compileResult) {
       if (currentProject?.pdf_available) {
-        return <span className="status-pill solid">PDF Ready</span>;
+        return (
+          <span className="status-indicator is-ready">
+            <span className="status-dot" /> PDF ready
+          </span>
+        );
       }
-      return <span className="status-pill neutral">Not compiled</span>;
+      return <span className="status-indicator">Not compiled</span>;
     }
     if (compileResult.success) {
       return (
-        <span className="status-pill solid">
-          <CheckCircle2 size={13} /> Compiled ({compileResult.duration_ms} ms)
+        <span className="status-indicator is-ready">
+          <CheckCircle2 size={12} /> {compileResult.duration_ms} ms
         </span>
       );
     }
     if (compileResult.status === "unavailable") {
       return (
-        <span className="status-pill outlined">
-          <AlertTriangle size={13} /> Compiler Missing
+        <span className="status-indicator is-warn">
+          <AlertTriangle size={12} /> Compiler missing
         </span>
       );
     }
     return (
-      <span className="status-pill outlined">
-        <AlertTriangle size={13} />{" "}
-        {compileResult.status === "timeout" ? "Timed Out" : "Compile Error"}
+      <span className="status-indicator is-warn">
+        <AlertTriangle size={12} />{" "}
+        {compileResult.status === "timeout" ? "Timed out" : "Compile error"}
       </span>
     );
   };
@@ -1122,15 +1120,7 @@ export default function App() {
             <span>TexPad</span>
           </button>
 
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void handleGoHome()}
-            title="Home"
-          >
-            <Home size={14} />
-            Home
-          </button>
+          <span className="topbar-sep" aria-hidden="true">/</span>
 
           <select
             className="project-select"
@@ -1147,75 +1137,83 @@ export default function App() {
             ))}
           </select>
 
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setShowNewProjectModal(true)}
-          >
-            <FolderPlus size={15} />
-            New Project
-          </button>
-
-          {currentProject && (
+          <div className="topbar-icon-group">
             <button
               type="button"
-              className="btn btn-ghost"
-              onClick={() => void handleDeleteProject(currentProject)}
-              title="Delete project"
+              className="btn-topbar-ghost"
+              onClick={() => setShowNewProjectModal(true)}
+              title="New Project"
             >
-              <Trash2 size={15} />
+              New project
             </button>
-          )}
+            <button
+              type="button"
+              className="btn-topbar-ghost is-icon"
+              onClick={() => void handleGoHome()}
+              title="Back to Home"
+              aria-label="Back to Home"
+            >
+              <Home size={14} />
+            </button>
+            {currentProject && (
+              <button
+                type="button"
+                className="btn-topbar-ghost is-icon"
+                onClick={() => void handleDeleteProject(currentProject)}
+                title="Delete project"
+                aria-label="Delete project"
+              >
+                <Trash2 size={14} />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="topbar-right">
           {renderStatusPill()}
+          <span className="topbar-divider" aria-hidden="true" />
           <button
             type="button"
-            className="btn"
+            className="btn-topbar-ghost"
             onClick={() => setShowAISettings(true)}
             title="Configure Cloud or Local AI model"
           >
-            <Bot size={15} />
-            AI Settings
-            {aiSettings && (
-              <span className="ai-usage-chip">{aiSettings.usage_count}</span>
+            <span>AI settings</span>
+            {aiSettings && aiSettings.usage_count > 0 && (
+              <span className="ai-usage-count">{aiSettings.usage_count}</span>
             )}
           </button>
           <button
             type="button"
-            className="btn"
+            className={`btn-topbar-ghost ${isDirty ? "is-dirty" : ""}`}
             disabled={!isDirty || saving || !currentProject}
             onClick={() => void handleSave()}
             title="Save (Ctrl+S)"
           >
-            <Save size={15} />
-            {saving ? "Saving..." : isDirty ? "Save*" : "Saved"}
+            {saving ? "Saving..." : isDirty ? "Save" : "Saved"}
           </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={compiling || !currentProject}
-            onClick={() => void handleCompile()}
-            title="Compile (Ctrl+Enter)"
-          >
-            {compiling ? (
-              <Loader2 size={15} className="spin" />
-            ) : (
-              <Play size={15} />
-            )}
-            Compile
-          </button>
-          {currentProject?.pdf_available && (
-            <a
-              className="btn"
-              href={compiledPdfUrl(currentProject.id, pdfVersion, true)}
-              download={`${currentProject.name}.pdf`}
+          <div className="topbar-compile-group">
+            <button
+              type="button"
+              className="btn-compile"
+              disabled={compiling || !currentProject}
+              onClick={() => void handleCompile()}
+              title="Compile (Ctrl+Enter)"
             >
-              <Download size={15} />
-              PDF
-            </a>
-          )}
+              {compiling && <Loader2 size={13} className="spin" />}
+              <span>{compiling ? "Compiling" : "Compile"}</span>
+            </button>
+            {currentProject?.pdf_available && (
+              <a
+                className="btn-download-pdf"
+                href={compiledPdfUrl(currentProject.id, pdfVersion, true)}
+                download={`${currentProject.name}.pdf`}
+                title="Download PDF"
+              >
+                PDF
+              </a>
+            )}
+          </div>
         </div>
       </header>
 
@@ -1265,14 +1263,13 @@ export default function App() {
           <aside className="sidebar" style={{ width: sidebarWidth }}>
             <div className="sidebar-section">
               <div className="section-header">
-                <span>Project Files</span>
+                <span>Files</span>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="btn-section-action"
                   onClick={() => setShowNewFileForm((v) => !v)}
                 >
-                  <FilePlus2 size={13} />
-                  New
+                  + New
                 </button>
               </div>
 
@@ -1324,7 +1321,8 @@ export default function App() {
 
             <div className="sidebar-section">
               <div className="section-header">
-                <span>Sections ({outlineSections.length})</span>
+                <span>Outline</span>
+                <span className="section-count">{outlineSections.length}</span>
               </div>
               {outlineSections.length === 0 ? (
                 <p style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>
@@ -1355,19 +1353,14 @@ export default function App() {
 
             <div className="sidebar-section">
               <div className="section-header">
-                <span>figures/ ({figureFiles.length})</span>
+                <span>Figures</span>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="btn-section-action"
                   disabled={uploading || !currentProject}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  {uploading ? (
-                    <Loader2 size={13} className="spin" />
-                  ) : (
-                    <ImagePlus size={13} />
-                  )}
-                  Upload
+                  {uploading ? "Uploading..." : "Upload"}
                 </button>
                 <input
                   ref={fileInputRef}
@@ -1452,31 +1445,29 @@ export default function App() {
                         <div className="figure-actions">
                           <button
                             type="button"
-                            className="btn btn-sm"
-                            style={{ flex: 1, justifyContent: "center" }}
+                            className="figure-action-btn is-primary"
                             onClick={() =>
                               insertSnippetAtCursor(buildFigureSnippet(fig.path))
                             }
                           >
-                            <Plus size={13} />
                             Insert
                           </button>
                           <button
                             type="button"
-                            className="btn btn-sm"
+                            className="figure-action-btn"
                             title={`Rename ${fig.path}`}
                             onClick={() => handleStartRenameFigure(fig)}
                           >
-                            <Pencil size={12} />
                             Rename
                           </button>
                           <button
                             type="button"
-                            className="btn btn-ghost btn-sm"
+                            className="figure-action-btn is-icon"
                             title={`Delete ${fig.path} from workspace`}
+                            aria-label={`Delete ${fig.path}`}
                             onClick={() => void handleDeleteFigure(fig.path)}
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={12} />
                           </button>
                         </div>
                       )}
@@ -1501,12 +1492,16 @@ export default function App() {
               className="editor-pane"
               style={{ width: `${editorPercent}%` }}
             >
-              <div className="pane-header">
-                <span>
-                  {activeFilePath || "No file selected"}
-                  {isDirty ? " (unsaved)" : ""}
+              <div className="editor-tab-strip">
+                <div className="editor-tab is-active">
+                  <span>{activeFilePath || "No file selected"}</span>
+                  {isDirty && (
+                    <span className="editor-tab-dirty" title="Unsaved changes" />
+                  )}
+                </div>
+                <span className="editor-shortcuts">
+                  Ln {cursorLine} · Ctrl+S · Ctrl+↵
                 </span>
-                <span>Ctrl+S to save · Ctrl+Enter to compile</span>
               </div>
               <div className="editor-container">
                 {loadingProject ? (
@@ -1561,10 +1556,12 @@ export default function App() {
             />
 
             <section className="preview-pane">
-            <div className="pane-header">
-              <span>PDF Preview</span>
-              {compileResult && <span>{compileResult.summary}</span>}
-            </div>
+            {!currentProject?.pdf_available && (
+              <div className="pane-header">
+                <span>Preview</span>
+                {compileResult && <span>{compileResult.summary}</span>}
+              </div>
+            )}
 
             {compileResult && !compileResult.success && (
               <div className="errors-panel">

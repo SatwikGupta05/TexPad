@@ -1,0 +1,50 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      PRISM_DATA_DIR: /data
+      PRISM_SECRET_KEY: ${PRISM_SECRET_KEY:?Set PRISM_SECRET_KEY in .env}
+      PRISM_LATEXMK_BIN: latexmk
+      PRISM_COMPILE_TIMEOUT: ${PRISM_COMPILE_TIMEOUT:-45}
+      PRISM_AI_CLOUD_TIMEOUT: ${PRISM_AI_CLOUD_TIMEOUT:-30}
+      PRISM_AI_LOCAL_TIMEOUT: ${PRISM_AI_LOCAL_TIMEOUT:-15}
+      PRISM_AI_CHAT_CLOUD_TIMEOUT: ${PRISM_AI_CHAT_CLOUD_TIMEOUT:-90}
+      PRISM_AI_CHAT_LOCAL_TIMEOUT: ${PRISM_AI_CHAT_LOCAL_TIMEOUT:-45}
+    volumes:
+      - texpad_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  web:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      TEX_DOMAIN: ${TEX_DOMAIN:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  texpad_data:
+  caddy_data:
+  caddy_config:

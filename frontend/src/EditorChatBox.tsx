@@ -1,15 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Bot,
-  Check,
   ChevronDown,
   ChevronUp,
   Loader2,
-  RotateCcw,
-  Send,
   Settings2,
-  Trash2,
-  X
+  Trash2
 } from "lucide-react";
 import type { AIProposedEdit, AISettings } from "./types";
 
@@ -117,29 +112,28 @@ export default function EditorChatBox({
           className="editor-chat-toggle"
           onClick={() => setExpanded((v) => !v)}
         >
-          <Bot size={14} />
-          <span>AI Code Assistant</span>
+          <span>Assistant</span>
           {activeFilePath && (
-            <span className="editor-chat-pill">{activeFilePath}</span>
+            <span className="editor-chat-file">{activeFilePath}</span>
           )}
           <span className="editor-chat-model">{activeModelLabel}</span>
-          {expanded ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+          {expanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
         </button>
 
         <div className="editor-chat-header-actions">
           {messages.length > 0 && (
             <button
               type="button"
-              className="btn-ghost btn-sm"
+              className="btn-icon-quiet"
               title="Clear chat session (resets context)"
               onClick={onClearChat}
             >
-              <Trash2 size={12} />
+              <Trash2 size={13} />
             </button>
           )}
           <button
             type="button"
-            className="btn-ghost btn-sm"
+            className="btn-icon-quiet"
             title="AI Settings"
             onClick={onOpenSettings}
           >
@@ -168,7 +162,7 @@ export default function EditorChatBox({
                 >
                   <div className="editor-chat-msg-top">
                     <span className="editor-chat-role">
-                      {msg.role === "user" ? "You" : "TexPad AI"}
+                      {msg.role === "user" ? "You" : "Assistant"}
                     </span>
                     {msg.meta && (
                       <span className="editor-chat-meta">{msg.meta}</span>
@@ -182,10 +176,10 @@ export default function EditorChatBox({
                     msg.edits.map((edit, idx) => (
                       <div key={idx} className="editor-proposed-edit">
                         <div className="editor-proposed-head">
-                          <span className="editor-chat-pill">{edit.location}</span>
+                          <span className="editor-chat-file">{edit.location}</span>
                           <span className="editor-proposed-status">
                             {edit.status === "pending"
-                              ? "Awaiting your approval"
+                              ? "Pending approval"
                               : edit.status === "applied"
                               ? "Applied"
                               : edit.status === "reverted"
@@ -199,7 +193,7 @@ export default function EditorChatBox({
                             {edit.target !== "__APPEND_BEFORE_END__" &&
                               edit.target !== "__FULL_DOCUMENT__" && (
                                 <div className="editor-diff-block is-remove">
-                                  <span className="editor-diff-label">Replace</span>
+                                  <span className="editor-diff-label">Before</span>
                                   <pre>{edit.target}</pre>
                                 </div>
                               )}
@@ -208,8 +202,8 @@ export default function EditorChatBox({
                                 {edit.target === "__APPEND_BEFORE_END__"
                                   ? "Insert"
                                   : edit.target === "__FULL_DOCUMENT__"
-                                  ? "Updated Document"
-                                  : "With"}
+                                  ? "Document"
+                                  : "After"}
                               </span>
                               <pre>{edit.replacement}</pre>
                             </div>
@@ -233,7 +227,6 @@ export default function EditorChatBox({
                                   )
                                 }
                               >
-                                <Check size={12} />
                                 Approve
                               </button>
                               <button
@@ -250,15 +243,13 @@ export default function EditorChatBox({
                                   )
                                 }
                               >
-                                <Check size={12} />
                                 Approve &amp; Compile
                               </button>
                               <button
                                 type="button"
-                                className="btn btn-sm"
+                                className="btn btn-ghost btn-sm"
                                 onClick={() => onDismissEdit(msg.id, idx)}
                               >
-                                <X size={12} />
                                 Dismiss
                               </button>
                             </>
@@ -278,8 +269,7 @@ export default function EditorChatBox({
                                   )
                                 }
                               >
-                                <RotateCcw size={12} />
-                                Undo Edit
+                                Undo
                               </button>
                             )}
                         </div>
@@ -309,37 +299,35 @@ export default function EditorChatBox({
               void submit();
             }}
           >
-            <textarea
-              className="editor-chat-input"
-              rows={2}
-              disabled={!activeFilePath || sending}
-              placeholder={
-                activeFilePath
-                  ? `Ask AI about ${activeFilePath} or request an edit to review...`
-                  : "Select a .tex file to chat with AI..."
-              }
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void submit();
+            <div className="editor-chat-composer">
+              <textarea
+                className="editor-chat-input"
+                rows={1}
+                disabled={!activeFilePath || sending}
+                placeholder={
+                  activeFilePath
+                    ? `Ask AI about ${activeFilePath} or request an edit...`
+                    : "Select a .tex file to chat with AI..."
                 }
-              }}
-            />
-            <button
-              type="submit"
-              className="btn btn-primary editor-chat-send"
-              disabled={!input.trim() || !activeFilePath || sending}
-              title="Send instruction (Enter)"
-            >
-              {sending ? (
-                <Loader2 size={14} className="spin" />
-              ) : (
-                <Send size={14} />
-              )}
-              {sending ? "Thinking..." : "Send"}
-            </button>
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void submit();
+                  }
+                }}
+              />
+              <button
+                type="submit"
+                className="editor-chat-send"
+                disabled={!input.trim() || !activeFilePath || sending}
+                title="Send instruction (Enter)"
+              >
+                {sending && <Loader2 size={12} className="spin" />}
+                <span>{sending ? "Thinking" : "Send"}</span>
+              </button>
+            </div>
           </form>
         </>
       )}
