@@ -31,6 +31,21 @@ CREATE TABLE IF NOT EXISTS project_files (
     updated_at TEXT NOT NULL,
     UNIQUE(project_id, path)
 );
+
+CREATE TABLE IF NOT EXISTS ai_settings (
+    user_id TEXT PRIMARY KEY,
+    mode TEXT NOT NULL DEFAULT 'cloud',
+    cloud_provider TEXT NOT NULL DEFAULT 'openai',
+    cloud_model TEXT NOT NULL DEFAULT 'gpt-4o-mini',
+    cloud_base_url TEXT NOT NULL DEFAULT '',
+    encrypted_cloud_key TEXT NOT NULL DEFAULT '',
+    local_url TEXT NOT NULL DEFAULT '',
+    local_model TEXT NOT NULL DEFAULT '',
+    encrypted_local_token TEXT NOT NULL DEFAULT '',
+    local_context_tokens INTEGER NOT NULL DEFAULT 4096,
+    usage_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -45,6 +60,15 @@ def init_db(db_path: Path) -> None:
     with sqlite3.connect(db_path) as conn:
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.executescript(SCHEMA_SQL)
+        # Lightweight forward-compatible column migration for existing DBs
+        cols = {
+            row[1]
+            for row in conn.execute("PRAGMA table_info(ai_settings)").fetchall()
+        }
+        if "cloud_base_url" not in cols:
+            conn.execute(
+                "ALTER TABLE ai_settings ADD COLUMN cloud_base_url TEXT NOT NULL DEFAULT ''"
+            )
         conn.commit()
 
 

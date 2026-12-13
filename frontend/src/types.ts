@@ -51,3 +51,71 @@ export interface ImageUploadResponse {
   file: ProjectFileMeta;
   figure_snippet: string;
 }
+
+export type AIMode = "cloud" | "local";
+export type CloudProvider = "openai" | "anthropic" | "gemini" | "tokenrouter";
+
+export interface LocalHealthCheck {
+  ok: boolean;
+  message: string;
+  models: string[];
+}
+
+export interface AISettings {
+  mode: AIMode;
+  cloud_provider: CloudProvider;
+  cloud_model: string;
+  cloud_base_url: string;
+  has_cloud_key: boolean;
+  local_url: string;
+  local_model: string;
+  has_local_token: boolean;
+  local_context_tokens: number;
+  usage_count: number;
+  health_check: LocalHealthCheck | null;
+}
+
+export interface AISettingsUpdatePayload {
+  mode: AIMode;
+  cloud_provider: CloudProvider;
+  cloud_model: string;
+  cloud_base_url?: string;
+  cloud_api_key?: string;
+  clear_cloud_key?: boolean;
+  local_url: string;
+  local_model: string;
+  local_token?: string;
+  clear_local_token?: boolean;
+  local_context_tokens: number;
+}
+
+export interface ExplainErrorPayload {
+  file: string;
+  line: number | null;
+  message: string;
+}
+
+export interface ExplainErrorResponse {
+  explanation: string;
+  suggested_fix: string;
+  provider: string;
+  model: string;
+  mode: AIMode;
+  usage_count: number;
+  estimated_input_tokens: number;
+  context_limit_tokens: number;
+  reserved_output_tokens: number;
+  was_trimmed: boolean;
+}
+
+export interface AITestKeyPayload {
+  cloud_provider: CloudProvider;
+  cloud_base_url?: string;
+  cloud_api_key?: string;
+}
+
+export interface AITestKeyResponse {
+  ok: boolean;
+  message: string;
+  provider: string;
+}

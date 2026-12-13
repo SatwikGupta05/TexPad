@@ -71,3 +71,68 @@ class ImageUploadResponse(BaseModel):
 class ImageRenameRequest(BaseModel):
     path: str = Field(..., min_length=1, max_length=255)
     new_name: str = Field(..., min_length=1, max_length=120)
+
+
+class LocalHealthCheckSchema(BaseModel):
+    ok: bool
+    message: str
+    models: list[str] = Field(default_factory=list)
+
+
+class AISettingsResponse(BaseModel):
+    mode: Literal["cloud", "local"]
+    cloud_provider: Literal["openai", "anthropic", "gemini", "tokenrouter"]
+    cloud_model: str
+    cloud_base_url: str
+    has_cloud_key: bool
+    local_url: str
+    local_model: str
+    has_local_token: bool
+    local_context_tokens: int
+    usage_count: int
+    health_check: LocalHealthCheckSchema | None = None
+
+
+class AISettingsUpdateRequest(BaseModel):
+    mode: Literal["cloud", "local"]
+    cloud_provider: Literal["openai", "anthropic", "gemini", "tokenrouter"] = "openai"
+    cloud_model: str = Field(default="gpt-4o-mini", min_length=1, max_length=120)
+    cloud_base_url: str = ""
+    cloud_api_key: str | None = None
+    clear_cloud_key: bool = False
+    local_url: str = ""
+    local_model: str = ""
+    local_token: str | None = None
+    clear_local_token: bool = False
+    local_context_tokens: int = Field(default=4096, ge=256, le=200000)
+
+
+class ExplainErrorRequest(BaseModel):
+    file: str = Field(..., min_length=1, max_length=255)
+    line: int | None = None
+    message: str = Field(..., min_length=1, max_length=4000)
+
+
+class ExplainErrorResponse(BaseModel):
+    explanation: str
+    suggested_fix: str
+    provider: str
+    model: str
+    mode: Literal["cloud", "local"]
+    usage_count: int
+    estimated_input_tokens: int
+    context_limit_tokens: int
+    reserved_output_tokens: int
+    was_trimmed: bool
+
+
+class AITestKeyRequest(BaseModel):
+    cloud_provider: Literal["openai", "anthropic", "gemini", "tokenrouter"]
+    cloud_base_url: str = ""
+    cloud_api_key: str | None = None
+
+
+class AITestKeyResponse(BaseModel):
+    ok: bool
+    message: str
+    provider: str

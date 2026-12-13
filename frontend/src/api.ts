@@ -1,5 +1,11 @@
 import type {
+  AISettings,
+  AISettingsUpdatePayload,
+  AITestKeyPayload,
+  AITestKeyResponse,
   CompileResponse,
+  ExplainErrorPayload,
+  ExplainErrorResponse,
   FileContentResponse,
   ImageUploadResponse,
   ProjectDetail,
@@ -148,6 +154,44 @@ export async function compileProject(projectId: string): Promise<CompileResponse
     `/api/projects/${encodeURIComponent(projectId)}/compile`,
     { method: "POST" }
   );
+}
+
+export async function getAISettings(): Promise<AISettings> {
+  return requestJson<AISettings>("/api/ai/settings");
+}
+
+export async function updateAISettings(
+  payload: AISettingsUpdatePayload
+): Promise<AISettings> {
+  return requestJson<AISettings>("/api/ai/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function explainCompileError(
+  projectId: string,
+  payload: ExplainErrorPayload
+): Promise<ExplainErrorResponse> {
+  return requestJson<ExplainErrorResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/ai/explain-error`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }
+  );
+}
+
+export async function testCloudKey(
+  payload: AITestKeyPayload
+): Promise<AITestKeyResponse> {
+  return requestJson<AITestKeyResponse>("/api/ai/test-key", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
 }
 
 export function rawFileUrl(projectId: string, path: string): string {

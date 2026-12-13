@@ -3,8 +3,10 @@ import CodeMirror, { ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import { EditorView } from "@codemirror/view";
 import {
   AlertTriangle,
+  Bot,
   Check,
   CheckCircle2,
+  Copy,
   Download,
   FileCode2,
   FilePlus2,
@@ -27,6 +29,8 @@ import {
   deleteImage,
   deleteProject,
   deleteProjectFile,
+  explainCompileError,
+  getAISettings,
   getProject,
   listProjects,
   rawFileUrl,
@@ -35,15 +39,20 @@ import {
   uploadImage,
   writeTextFile
 } from "./api";
+import AISettingsModal from "./AISettingsModal";
 import HomePage from "./HomePage";
 import {
   latexLanguage,
   monochromeEditorTheme,
   monochromeHighlightStyle
 } from "./latexLanguage";
+import LocalModelGuidePage from "./LocalModelGuidePage";
 import PdfPreview from "./PdfPreview";
 import type {
+  AISettings,
+  CompileErrorItem,
   CompileResponse,
+  ExplainErrorResponse,
   ProjectDetail,
   ProjectFileMeta,
   ProjectSummary
@@ -60,9 +69,21 @@ function getProjectIdFromPath(pathname: string): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
+function isLocalGuidePath(pathname: string): boolean {
+  return /^\/guide\/local-model\/?$/.test(pathname);
+}
+
 export default function App() {
-  const [routeProjectId, setRouteProjectId] = useState<string | null>(() =>
-    getProjectIdFromPath(window.location.pathname)
+  const [routePathname, setRoutePathname] = useState<string>(
+    () => window.location.pathname
+  );
+  const routeProjectId = useMemo(
+    () => getProjectIdFromPath(routePathname),
+    [routePathname]
+  );
+  const showingLocalGuide = useMemo(
+    () => isLocalGuidePath(routePathname),
+    [routePathname]
   );
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loadingProjects, setLoadingProjects] = useState<boolean>(true);
@@ -91,6 +112,14 @@ export default function App() {
   const [renameFigureValue, setRenameFigureValue] = useState<string>("");
   const [renamingBusy, setRenamingBusy] = useState<boolean>(false);
 
+  const [aiSettings, setAiSettings] = useState<AISettings | null>(null);
+  const [showAISettings, setShowAISettings] = useState<boolean>(false);
+  const [explainingErrorIdx, setExplainingErrorIdx] = useState<number | null>(null);
+  const [aiExplanation, setAiExplanation] = useState<ExplainErrorResponse | null>(null);
+  const [aiErrorMsg, setAiErrorMsg] = useState<string | null>(null);
+  const [copiedFix, setCopiedFix] = useState<boolean>(false);
+  const [lastNonGuidePath, setLastNonGuidePath] = useState<string>("/");
+
   const editorRef = useRef<ReactCodeMirrorRef>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -110,19 +139,35 @@ export default function App() {
   );
 
   const navigateTo = useCallback((path: string) => {
+    if (!isLocalGuidePath(window.location.pathname) && isLocalGuidePath(path)) {
+      setLastNonGuidePath(window.location.pathname || "/");
+    }
     if (window.location.pathname !== path) {
       window.history.pushState({}, "", path);
     }
-    setRouteProjectId(getProjectIdFromPath(path));
+    setRoutePathname(path);
   }, []);
 
   useEffect(() => {
     const onPopState = () => {
-      setRouteProjectId(getProjectIdFromPath(window.location.pathname));
+      setRoutePathname(window.location.pathname);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  const refreshAISettings = useCallback(async () => {
+    try {
+      const settings = await getAISettings();
+      setAiSettings(settings);
+    } catch {
+      // Non-fatal if backend is starting
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAISettings();
+  }, [refreshAISettings]);
 
   const refreshProjects = useCallback(async () => {
     setLoadingProjects(true);
@@ -226,6 +271,8 @@ export default function App() {
     if (!currentProject) return;
     setBannerError(null);
     setBannerInfo(null);
+    setAiExplanation(null);
+    setAiErrorMsg(null);
     const savedOk = await handleSave();
     if (!savedOk) return;
 
@@ -442,6 +489,43 @@ export default function App() {
     }
   };
 
+  const handleExplainError = async (errItem: CompileErrorItem, idx: number) => {
+    if (!currentProject) return;
+    setExplainingErrorIdx(idx);
+    setAiExplanation(null);
+    setAiErrorMsg(null);
+    setCopiedFix(false);
+    try {
+      const savedOk = await handleSave();
+      if (!savedOk) return;
+      const result = await explainCompileError(currentProject.id, {
+        file: errItem.file,
+        line: errItem.line,
+        message: errItem.message
+      });
+      setAiExplanation(result);
+      setAiSettings((prev) =>
+        prev ? { ...prev, usage_count: result.usage_count } : prev
+      );
+    } catch (err) {
+      setAiErrorMsg(
+        err instanceof Error ? err.message : "Failed to explain error."
+      );
+    } finally {
+      setExplainingErrorIdx(null);
+    }
+  };
+
+  const handleCopySuggestedFix = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedFix(true);
+      setTimeout(() => setCopiedFix(false), 1800);
+    } catch {
+      insertSnippetAtCursor(text);
+    }
+  };
+
   const handleImageUpload = async (files: FileList | null) => {
     if (!currentProject || !files || files.length === 0) return;
     setUploading(true);
@@ -584,6 +668,12 @@ export default function App() {
     </div>
   );
 
+  if (showingLocalGuide) {
+    return (
+      <LocalModelGuidePage onBack={() => navigateTo(lastNonGuidePath || "/")} />
+    );
+  }
+
   if (!routeProjectId) {
     return (
       <>
@@ -599,6 +689,13 @@ export default function App() {
           onDeleteProject={(proj) => void handleDeleteProject(proj)}
         />
         {modalNode}
+        <AISettingsModal
+          open={showAISettings}
+          initialSettings={aiSettings}
+          onClose={() => setShowAISettings(false)}
+          onSaved={(updated) => setAiSettings(updated)}
+          onOpenLocalGuide={() => navigateTo("/guide/local-model")}
+        />
       </>
     );
   }
@@ -665,6 +762,18 @@ export default function App() {
 
         <div className="topbar-right">
           {renderStatusPill()}
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setShowAISettings(true)}
+            title="Configure Cloud or Local AI model"
+          >
+            <Bot size={15} />
+            AI Settings
+            {aiSettings && (
+              <span className="ai-usage-chip">{aiSettings.usage_count}</span>
+            )}
+          </button>
           <button
             type="button"
             className="btn"
@@ -985,7 +1094,7 @@ export default function App() {
                     onClick={() => void jumpToLine(err.file, err.line)}
                     title={err.line ? `Jump to ${err.file} line ${err.line}` : undefined}
                   >
-                    <div>
+                    <div style={{ flex: 1 }}>
                       <div style={{ fontWeight: 600, marginBottom: 2 }}>
                         {err.file}
                       </div>
@@ -993,11 +1102,98 @@ export default function App() {
                         {err.message}
                       </div>
                     </div>
-                    {err.line !== null && (
-                      <span className="error-line-badge">Line {err.line}</span>
-                    )}
+                    <div className="error-item-actions">
+                      {err.line !== null && (
+                        <span className="error-line-badge">Line {err.line}</span>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={explainingErrorIdx !== null}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleExplainError(err, index);
+                        }}
+                      >
+                        {explainingErrorIdx === index ? (
+                          <Loader2 size={12} className="spin" />
+                        ) : (
+                          <Bot size={12} />
+                        )}
+                        {explainingErrorIdx === index ? "Analyzing..." : "Explain with AI"}
+                      </button>
+                    </div>
                   </div>
                 ))}
+
+                {aiErrorMsg && (
+                  <div className="ai-explain-card">
+                    <div className="ai-explain-header">
+                      <span>AI Assistant</span>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setShowAISettings(true)}
+                      >
+                        Open AI Settings
+                      </button>
+                    </div>
+                    <div className="ai-explain-body">{aiErrorMsg}</div>
+                  </div>
+                )}
+
+                {aiExplanation && (
+                  <div className="ai-explain-card">
+                    <div className="ai-explain-header">
+                      <span>
+                        <Bot size={13} style={{ verticalAlign: "middle", marginRight: 5 }} />
+                        {aiExplanation.provider} · {aiExplanation.model} ·{" "}
+                        {aiExplanation.estimated_input_tokens}/{aiExplanation.context_limit_tokens} tokens
+                        {aiExplanation.was_trimmed ? " (trimmed)" : ""} · Usage:{" "}
+                        {aiExplanation.usage_count}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        onClick={() => setAiExplanation(null)}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div className="ai-explain-body">
+                      {aiExplanation.explanation}
+                    </div>
+                    {aiExplanation.suggested_fix && (
+                      <div className="ai-fix-block">
+                        <pre>{aiExplanation.suggested_fix}</pre>
+                        <div className="ai-fix-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() =>
+                              void handleCopySuggestedFix(
+                                aiExplanation.suggested_fix
+                              )
+                            }
+                          >
+                            {copiedFix ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedFix ? "Copied" : "Copy Fix"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() =>
+                              insertSnippetAtCursor(aiExplanation.suggested_fix)
+                            }
+                          >
+                            <Plus size={12} />
+                            Insert at Cursor
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1020,6 +1216,13 @@ export default function App() {
       )}
 
       {modalNode}
+      <AISettingsModal
+        open={showAISettings}
+        initialSettings={aiSettings}
+        onClose={() => setShowAISettings(false)}
+        onSaved={(updated) => setAiSettings(updated)}
+        onOpenLocalGuide={() => navigateTo("/guide/local-model")}
+      />
     </div>
   );
 }
