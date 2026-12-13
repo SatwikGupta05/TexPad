@@ -24,7 +24,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app_instance.state.storage = LocalObjectStorage(resolved_settings.storage_root)
         yield
 
-    app = FastAPI(title="Prism LaTeX Editor API", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="TexPad LaTeX Editor API", version="0.1.0", lifespan=lifespan)
     # Initialize immediately as well so TestClient without context manager or direct imports work safely
     init_db(resolved_settings.db_path)
     app.state.settings = resolved_settings

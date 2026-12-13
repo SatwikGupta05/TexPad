@@ -141,7 +141,7 @@ export default function PdfPreview({ url }: PdfPreviewProps) {
 
       {error ? (
         <div className="empty-state">
-          <span style={{ color: "#fca5a5" }}>{error}</span>
+          <span style={{ color: "#e4e4e7" }}>{error}</span>
         </div>
       ) : (
         <div className="pdf-scroll-area">

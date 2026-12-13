@@ -1,5 +1,5 @@
 {
-  "name": "prism-latex-editor",
+  "name": "texpad-latex-editor",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -12,6 +12,7 @@
     "@codemirror/language": "^6.10.3",
     "@codemirror/state": "^6.4.1",
     "@codemirror/view": "^6.35.0",
+    "@lezer/highlight": "^1.2.5",
     "@uiw/react-codemirror": "^4.23.6",
     "lucide-react": "^0.460.0",
     "pdfjs-dist": "^6.5.438",

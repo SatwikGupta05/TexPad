@@ -1,6 +1,6 @@
-# Prism — Stage 1 LaTeX Workspace
+# TexPad — LaTeX Workspace
 
-A React (Vite) + FastAPI + SQLite + local object storage LaTeX editor implementing Stage 1 of [latex-editor-plan.md](latex-editor-plan.md) with local `latexmk` compilation (skipping the Docker sandbox for trusted input).
+A React (Vite) + FastAPI + SQLite + local object storage LaTeX editor implementing Stage 1 of [latex-editor-plan.md](latex-editor-plan.md) with local compilation (skipping the Docker sandbox for trusted input).
 
 ## Prerequisites
 
