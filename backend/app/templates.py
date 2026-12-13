@@ -9,6 +9,7 @@ def default_main_tex(project_name: str) -> str:
     return f"""\\documentclass[11pt]{{article}}
 \\usepackage[utf8]{{inputenc}}
 \\usepackage[T1]{{fontenc}}
+\\usepackage[margin=1in]{{geometry}}
 \\usepackage{{graphicx}}
 \\graphicspath{{{{figures/}}}}
 \\usepackage{{amsmath, amssymb}}

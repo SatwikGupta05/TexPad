@@ -23,6 +23,33 @@ _CLASSIC_LINE_RE = re.compile(r"^l\.(\d+)\b")
 
 _MAX_PARSED_ERRORS = 25
 
+_STANDARD_DOC_CLASS_RE = re.compile(
+    r"(^|\r?\n)([ \t]*\\documentclass(?:\[[^\]]*\])?\{(?:article|report|book)\})"
+)
+_TEX_COMMENT_RE = re.compile(r"(?<!\\)%.*")
+_CUSTOM_MARGIN_RE = re.compile(
+    r"\\(?:(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{[^}]*\b(?:geometry|fullpage|anysize|vmargin|typearea)\b[^}]*\}|"
+    r"geometry\s*\{|PassOptionsToPackage\s*\{[^}]*\}\s*\{geometry\}|"
+    r"(?:oddsidemargin|evensidemargin|textwidth|textheight|hoffset|voffset|topmargin)\b)"
+)
+
+
+def apply_default_margins(tex_source: str) -> str:
+    """Inject modern 1-inch geometry margins for standard classes lacking custom layout settings.
+
+    Injects on the same line as ``\\documentclass`` so line numbers remain identical for SyncTeX
+    and compiler error reporting.
+    """
+    uncommented = "\n".join(_TEX_COMMENT_RE.sub("", line) for line in tex_source.splitlines())
+    if _CUSTOM_MARGIN_RE.search(uncommented):
+        return tex_source
+
+    return _STANDARD_DOC_CLASS_RE.sub(
+        r"\1\2\\usepackage[margin=1in]{geometry}",
+        tex_source,
+        count=1,
+    )
+
 
 def _clean_error_message(message: str) -> str:
     msg = " ".join(message.strip().split())
@@ -194,6 +221,16 @@ def compile_project(
                 duration_ms=duration_ms,
                 pdf_available=pdf_dest.is_file(),
             )
+
+        # Apply modern 1-inch margins automatically during compilation when a standard
+        # LaTeX class (article/report/book) does not already configure page geometry.
+        try:
+            original_tex = main_path.read_text(encoding="utf-8")
+            updated_tex = apply_default_margins(original_tex)
+            if updated_tex != original_tex:
+                main_path.write_text(updated_tex, encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            pass
 
         resolved = resolve_compiler_command(latexmk_bin, main_file)
         if resolved is None:

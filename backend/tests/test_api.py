@@ -46,6 +46,7 @@ def test_create_project_with_default_template(client: TestClient) -> None:
     assert content_resp.status_code == 200
     tex = content_resp.json()["content"]
     assert "\\documentclass[11pt]{article}" in tex
+    assert "\\usepackage[margin=1in]{geometry}" in tex
     assert "\\title{Quantum Paper}" in tex
     assert "\\begin{thebibliography}" in tex
     assert "\\section{Introduction}" in tex

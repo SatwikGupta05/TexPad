@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from app.compiler import compile_project, parse_latex_errors
+from app.compiler import apply_default_margins, compile_project, parse_latex_errors
 from app.storage import LocalObjectStorage
 
 
@@ -131,3 +131,26 @@ def test_compile_missing_binary_returns_unavailable(tmp_path: Path) -> None:
 
     assert result.success is False
     assert result.status == "unavailable"
+
+
+def test_apply_default_margins_for_standard_classes() -> None:
+    src = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\nHi\n\\end{document}\n"
+    out = apply_default_margins(src)
+    assert out.startswith("\\documentclass{article}\\usepackage[margin=1in]{geometry}\n")
+    assert len(out.splitlines()) == len(src.splitlines())
+
+    # Commented-out geometry should still receive default margins
+    commented = "\\documentclass[11pt]{report}\n% \\usepackage{geometry}\n\\begin{document}\n\\end{document}"
+    out_commented = apply_default_margins(commented)
+    assert "\\documentclass[11pt]{report}\\usepackage[margin=1in]{geometry}\n" in out_commented
+
+    # Existing geometry or custom margin commands must be preserved untouched
+    with_geom = "\\documentclass{article}\n\\usepackage[margin=0.5in]{geometry}\n\\begin{document}\n\\end{document}"
+    assert apply_default_margins(with_geom) == with_geom
+
+    with_textwidth = "\\documentclass{article}\n\\setlength{\\textwidth}{6.5in}\n\\begin{document}\n\\end{document}"
+    assert apply_default_margins(with_textwidth) == with_textwidth
+
+    # Non-standard classes such as IEEEtran must be preserved untouched
+    ieee = "\\documentclass[conference]{IEEEtran}\n\\begin{document}\n\\end{document}"
+    assert apply_default_margins(ieee) == ieee
