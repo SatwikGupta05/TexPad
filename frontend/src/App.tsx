@@ -33,6 +33,7 @@ import {
   getAISettings,
   getProject,
   listProjects,
+  lookupSyncTex,
   rawFileUrl,
   readTextFile,
   renameImage,
@@ -52,7 +53,7 @@ import {
   monochromeHighlightStyle
 } from "./latexLanguage";
 import LocalModelGuidePage from "./LocalModelGuidePage";
-import PdfPreview from "./PdfPreview";
+import PdfPreview, { type PdfClickPayload } from "./PdfPreview";
 import type {
   AISettings,
   CompileErrorItem,
@@ -895,7 +896,11 @@ export default function App() {
     setEditorValue((prev) => `${prev.trimEnd()}\n\n${snippet}\n`);
   };
 
-  const jumpToLine = async (filePath: string, lineNumber: number | null) => {
+  const jumpToLine = async (
+    filePath: string,
+    lineNumber: number | null,
+    hintWord?: string
+  ) => {
     if (!currentProject) return;
     const targetExists = currentProject.files.some(
       (f) => f.path === filePath && f.kind === "text"
@@ -912,12 +917,66 @@ export default function App() {
       if (!view) return;
       const clampedLine = Math.max(1, Math.min(lineNumber, view.state.doc.lines));
       const lineInfo = view.state.doc.line(clampedLine);
+      let cursorOffset = lineInfo.from;
+
+      if (hintWord && hintWord.length >= 2) {
+        const needle = hintWord.toLowerCase();
+        const searchStart = Math.max(1, clampedLine - 2);
+        const searchEnd = Math.min(view.state.doc.lines, clampedLine + 2);
+        // Prefer exact line first, then adjacent lines
+        const order = [clampedLine];
+        for (let ln = searchStart; ln <= searchEnd; ln++) {
+          if (ln !== clampedLine) order.push(ln);
+        }
+        for (const ln of order) {
+          const info = view.state.doc.line(ln);
+          const idx = info.text.toLowerCase().indexOf(needle);
+          if (idx !== -1) {
+            cursorOffset = info.from + idx;
+            break;
+          }
+        }
+      }
+
       view.dispatch({
-        selection: { anchor: lineInfo.from },
-        effects: EditorView.scrollIntoView(lineInfo.from, { y: "center" })
+        selection: { anchor: cursorOffset },
+        effects: EditorView.scrollIntoView(cursorOffset, { y: "center" })
       });
       view.focus();
     });
+  };
+
+  const handlePdfClick = async (click: PdfClickPayload) => {
+    if (!currentProject) return;
+    try {
+      const sync = await lookupSyncTex(
+        currentProject.id,
+        click.page,
+        click.x,
+        click.y
+      );
+      if (sync.found && sync.file && sync.line) {
+        await jumpToLine(sync.file, sync.line, click.clickedWord);
+        return;
+      }
+    } catch {
+      // Fall back to local text search below
+    }
+
+    const searchTarget =
+      click.clickedWord.length >= 3 ? click.clickedWord : click.phrase;
+    if (!searchTarget || !activeFilePath) return;
+    const view = editorRef.current?.view;
+    if (!view) return;
+    const docText = view.state.doc.toString();
+    const pos = docText.toLowerCase().indexOf(searchTarget.toLowerCase());
+    if (pos !== -1) {
+      view.dispatch({
+        selection: { anchor: pos },
+        effects: EditorView.scrollIntoView(pos, { y: "center" })
+      });
+      view.focus();
+    }
   };
 
   const renderStatusPill = () => {
@@ -1569,7 +1628,10 @@ export default function App() {
             )}
 
             {currentProject?.pdf_available ? (
-              <PdfPreview url={compiledPdfUrl(currentProject.id, pdfVersion)} />
+              <PdfPreview
+                url={compiledPdfUrl(currentProject.id, pdfVersion)}
+                onPageClick={(payload) => void handlePdfClick(payload)}
+              />
             ) : (
               <div className="empty-state">
                 <Play size={28} />

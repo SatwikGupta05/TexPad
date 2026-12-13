@@ -1731,6 +1731,7 @@ select {
 
 .pdf-page-canvas {
   display: block;
+  cursor: text;
 }
 
 .empty-state {

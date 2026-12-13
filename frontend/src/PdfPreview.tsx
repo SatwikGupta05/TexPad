@@ -5,12 +5,87 @@ import { Loader2, ZoomIn, ZoomOut } from "lucide-react";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
-interface PdfPreviewProps {
-  url: string;
+export interface PdfClickPayload {
+  page: number;
+  x: number;
+  y: number;
+  clickedWord: string;
+  phrase: string;
 }
 
-export default function PdfPreview({ url }: PdfPreviewProps) {
+interface PdfPreviewProps {
+  url: string;
+  onPageClick?: (payload: PdfClickPayload) => void;
+}
+
+interface TextBox {
+  str: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function extractHitText(
+  boxes: TextBox[],
+  pdfX: number,
+  pdfYBottom: number
+): { clickedWord: string; phrase: string } {
+  if (boxes.length === 0) return { clickedWord: "", phrase: "" };
+
+  let bestBox: TextBox | null = null;
+  let bestDist = Infinity;
+
+  for (const b of boxes) {
+    const dx =
+      pdfX >= b.x - 3 && pdfX <= b.x + b.w + 3
+        ? 0
+        : Math.min(Math.abs(pdfX - b.x), Math.abs(pdfX - (b.x + b.w)));
+    const dy =
+      pdfYBottom >= b.y - 4 && pdfYBottom <= b.y + b.h + 4
+        ? 0
+        : Math.min(Math.abs(pdfYBottom - b.y), Math.abs(pdfYBottom - (b.y + b.h)));
+    const dist = dy * 4 + dx;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestBox = b;
+    }
+  }
+
+  if (!bestBox || bestDist > 40) {
+    return { clickedWord: "", phrase: "" };
+  }
+
+  const raw = bestBox.str;
+  let clickedWord = raw.trim();
+  if (bestBox.w > 0 && raw.length > 0) {
+    const ratio = Math.max(0, Math.min(0.999, (pdfX - bestBox.x) / bestBox.w));
+    const charIdx = Math.floor(ratio * raw.length);
+    // Expand left and right to word boundaries
+    let left = charIdx;
+    let right = charIdx;
+    while (left > 0 && !/\s/.test(raw[left - 1])) left--;
+    while (right < raw.length && !/\s/.test(raw[right])) right++;
+    const word = raw.slice(left, right).replace(/^[,.;:!?()[\]{}"']+|[,.;:!?()[\]{}"']+$/g, "");
+    if (word) clickedWord = word;
+  }
+
+  // Collect nearby words on roughly the same baseline as a phrase fallback
+  const sameLine = boxes
+    .filter((b) => Math.abs(b.y - bestBox!.y) <= 5)
+    .sort((a, b) => a.x - b.x)
+    .map((b) => b.str.trim())
+    .filter(Boolean);
+  const phrase = sameLine.join(" ").slice(0, 80);
+
+  return { clickedWord, phrase };
+}
+
+export default function PdfPreview({ url, onPageClick }: PdfPreviewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const onPageClickRef = useRef(onPageClick);
+  onPageClickRef.current = onPageClick;
+
   const [zoom, setZoom] = useState<number>(1.15);
   const [numPages, setNumPages] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
@@ -71,6 +146,9 @@ export default function PdfPreview({ url }: PdfPreviewProps) {
           if (cancelled) break;
 
           const viewport = page.getViewport({ scale: zoom });
+          const unscaledViewport = page.getViewport({ scale: 1 });
+          const pageHeightPt = unscaledViewport.height;
+
           const wrapper = document.createElement("div");
           wrapper.className = "pdf-page-wrapper";
 
@@ -93,6 +171,43 @@ export default function PdfPreview({ url }: PdfPreviewProps) {
               viewport
             }).promise;
           }
+
+          // Extract text positions for click-to-source word resolution
+          const textContent = await page.getTextContent();
+          const boxes: TextBox[] = [];
+          for (const item of textContent.items) {
+            if ("str" in item && item.str.trim()) {
+              boxes.push({
+                str: item.str,
+                x: item.transform[4],
+                y: item.transform[5],
+                w: Math.max(2, item.width || 0),
+                h: Math.max(8, item.height || Math.abs(item.transform[3]) || 10)
+              });
+            }
+          }
+
+          const currentPageNum = pageNum;
+          canvas.addEventListener("click", (ev: MouseEvent) => {
+            if (!onPageClickRef.current) return;
+            const rect = canvas.getBoundingClientRect();
+            const clickX = ev.clientX - rect.left;
+            const clickY = ev.clientY - rect.top;
+            const [pdfX, pdfYBottom] = viewport.convertToPdfPoint(clickX, clickY);
+            const pdfYTop = pageHeightPt - pdfYBottom;
+            const { clickedWord, phrase } = extractHitText(
+              boxes,
+              pdfX,
+              pdfYBottom
+            );
+            onPageClickRef.current({
+              page: currentPageNum,
+              x: pdfX,
+              y: pdfYTop,
+              clickedWord,
+              phrase
+            });
+          });
         }
         if (!cancelled) {
           setLoading(false);
@@ -117,6 +232,7 @@ export default function PdfPreview({ url }: PdfPreviewProps) {
       <div className="pdf-toolbar">
         <span className="pdf-page-count">
           {numPages > 0 ? `${numPages} page${numPages > 1 ? "s" : ""}` : "PDF"}
+          {" · Click text to jump to source"}
         </span>
         <div className="pdf-zoom-controls">
           <button

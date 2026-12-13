@@ -107,7 +107,7 @@ def resolve_compiler_command(
         if kind == "tectonic":
             return (
                 "tectonic",
-                [exe, "-X", "compile", main_file, "--keep-logs", "--untrusted"],
+                [exe, "-X", "compile", main_file, "--keep-logs", "--synctex", "--untrusted"],
             )
         if kind == "pdflatex":
             return (
@@ -116,6 +116,7 @@ def resolve_compiler_command(
                     exe,
                     "-interaction=nonstopmode",
                     "-file-line-error",
+                    "-synctex=1",
                     "-no-shell-escape",
                     main_file,
                 ],
@@ -127,6 +128,7 @@ def resolve_compiler_command(
                 "-pdf",
                 "-interaction=nonstopmode",
                 "-file-line-error",
+                "-synctex=1",
                 "-no-shell-escape",
                 main_file,
             ],
@@ -280,6 +282,9 @@ def compile_project(
 
         if proc.returncode == 0 and output_pdf.is_file():
             storage.save_compiled_pdf(project_id, output_pdf.read_bytes())
+            synctex_file = work_dir / f"{stem}.synctex.gz"
+            if synctex_file.is_file():
+                storage.save_compiled_synctex(project_id, synctex_file.read_bytes())
             return CompileResponse(
                 success=True,
                 status="success",

@@ -12,7 +12,8 @@ import type {
   ImageUploadResponse,
   ProjectDetail,
   ProjectFileMeta,
-  ProjectSummary
+  ProjectSummary,
+  SyncTexResponse
 } from "./types";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -207,6 +208,17 @@ export async function sendAIChat(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     }
+  );
+}
+
+export async function lookupSyncTex(
+  projectId: string,
+  page: number,
+  x: number,
+  y: number
+): Promise<SyncTexResponse> {
+  return requestJson<SyncTexResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/synctex?page=${page}&x=${x.toFixed(2)}&y=${y.toFixed(2)}`
   );
 }
 

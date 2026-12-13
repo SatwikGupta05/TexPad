@@ -28,8 +28,10 @@ from ..schemas import (
     ProjectDetail,
     ProjectFileMeta,
     ProjectSummary,
+    SyncTexResponse,
 )
 from ..storage import InvalidStoragePathError, LocalObjectStorage
+from ..synctex import lookup_synctex_location
 from ..templates import default_main_tex
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -605,3 +607,33 @@ def get_compiled_pdf(
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.get("/{project_id}/synctex", response_model=SyncTexResponse)
+def lookup_synctex(
+    project_id: str,
+    page: Annotated[int, Query(ge=1)],
+    x: Annotated[float, Query()],
+    y: Annotated[float, Query()],
+    settings: Annotated[Settings, Depends(get_settings)],
+    storage: Annotated[LocalObjectStorage, Depends(get_storage)],
+) -> SyncTexResponse:
+    with get_connection(settings.db_path) as conn:
+        proj = _require_project(conn, project_id)
+        rows = conn.execute(
+            "SELECT path FROM project_files WHERE project_id = ? AND kind = 'text'",
+            (project_id,),
+        ).fetchall()
+    text_paths = {r["path"] for r in rows}
+    synctex_path = storage.compiled_synctex_path(project_id)
+    loc = lookup_synctex_location(
+        synctex_gz_path=synctex_path,
+        page=page,
+        x_pt=x,
+        y_pt=y,
+        project_files=text_paths,
+        default_file=proj["main_file"],
+    )
+    if loc is None:
+        return SyncTexResponse(found=False)
+    return SyncTexResponse(found=True, file=loc.file, line=loc.line)

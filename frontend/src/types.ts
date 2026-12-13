@@ -150,3 +150,9 @@ export interface AIChatResponse {
   context_limit_tokens: number;
   was_trimmed: boolean;
 }
+
+export interface SyncTexResponse {
+  found: boolean;
+  file: string | null;
+  line: number | null;
+}

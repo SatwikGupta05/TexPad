@@ -117,6 +117,19 @@ class LocalObjectStorage:
         pdf_path.write_bytes(pdf_bytes)
         return pdf_path
 
+    def compiled_synctex_path(self, project_id: str) -> Path:
+        """Return the internal path where the latest SyncTeX archive is persisted."""
+        proj_root = self.project_dir(project_id)
+        compiled_dir = proj_root / RESERVED_PREFIX
+        compiled_dir.mkdir(parents=True, exist_ok=True)
+        return compiled_dir / "output.synctex.gz"
+
+    def save_compiled_synctex(self, project_id: str, synctex_bytes: bytes) -> Path:
+        """Persist the latest SyncTeX archive for a project."""
+        synctex_path = self.compiled_synctex_path(project_id)
+        synctex_path.write_bytes(synctex_bytes)
+        return synctex_path
+
     def copy_project_files_to_dir(
         self, project_id: str, destination: Path, allowed_paths: list[str]
     ) -> None:

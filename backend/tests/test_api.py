@@ -231,3 +231,54 @@ def test_compile_error_response_shape(client: TestClient) -> None:
     assert body["errors"] == [
         {"file": "main.tex", "line": 18, "message": "Undefined control sequence."}
     ]
+
+
+def test_synctex_lookup_endpoint(client: TestClient) -> None:
+    import gzip
+
+    pid = client.post("/api/projects", json={"name": "Sync Paper"}).json()["id"]
+
+    # Before any SyncTeX file exists, endpoint returns found=False cleanly
+    empty_resp = client.get(
+        f"/api/projects/{pid}/synctex", params={"page": 1, "x": 150.0, "y": 200.0}
+    )
+    assert empty_resp.status_code == 200
+    assert empty_resp.json() == {"found": False, "file": None, "line": None}
+
+    # Save a SyncTeX archive (using real Tectonic-style coordinates)
+    synctex_text = (
+        "SyncTeX Version:1\n"
+        "Input:1:C:\\temp\\work\\main.tex\n"
+        "Output:pdf\n"
+        "Magnification:1000\n"
+        "Unit:1\n"
+        "X Offset:0\n"
+        "Y Offset:0\n"
+        "Content:\n"
+        "{1\n"
+        "[1,36:4736287,45984661:27131904,41248374,0\n"
+        "(1,16:8275231,12135301:23592960,773718,220265\n"
+        "x1,16:13156352,12135301\n"
+        ")\n"
+        "(1,24:8275231,26312704:23592960,773718,220265\n"
+        "x1,24:13156352,26312704\n"
+        ")\n"
+        "]\n"
+        "}1\n"
+    )
+    storage = client.app.state.storage
+    storage.save_compiled_synctex(pid, gzip.compress(synctex_text.encode("utf-8")))
+
+    # Click near y=400pt (26312704 / 65781.76 = 400.0 pt) -> line 24 of main.tex
+    hit = client.get(
+        f"/api/projects/{pid}/synctex", params={"page": 1, "x": 200.0, "y": 400.0}
+    )
+    assert hit.status_code == 200
+    assert hit.json() == {"found": True, "file": "main.tex", "line": 24}
+
+    # Click near y=184.5pt (12135301 / 65781.76 = 184.5 pt) -> line 16 of main.tex
+    hit_top = client.get(
+        f"/api/projects/{pid}/synctex", params={"page": 1, "x": 200.0, "y": 184.5}
+    )
+    assert hit_top.status_code == 200
+    assert hit_top.json() == {"found": True, "file": "main.tex", "line": 16}

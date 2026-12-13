@@ -167,3 +167,9 @@ class AIChatResponse(BaseModel):
     estimated_input_tokens: int
     context_limit_tokens: int
     was_trimmed: bool
+
+
+class SyncTexResponse(BaseModel):
+    found: bool
+    file: str | None = None
+    line: int | None = None
