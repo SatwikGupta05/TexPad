@@ -106,19 +106,27 @@ const SHOWCASE_SLIDES: ShowcaseSlide[] = [
 const FAQS = [
   {
     q: "Why is TexPad so easy to use compared to traditional LaTeX editors?",
-    a: "Traditional editors overwhelm you with dozens of toolbars, log consoles, and manual package setup. TexPad gives you a clean file tree, a focused editor, one-click figure insertion, and an inline PDF preview out of the box."
+    a: "Traditional editors overwhelm you with cluttered toolbars, giant log consoles, and boilerplate setup. TexPad gives you a calm monochrome workspace with resizable panes, a live Sections outline in the sidebar, modern 1-inch margins applied automatically by default for standard document classes, and an inline multi-page PDF preview with no forced downloads."
   },
   {
-    q: "How does AI integration fit into TexPad?",
-    a: "TexPad is engineered around a privacy-conscious AI pipeline: sending only the relevant section and trimmed error context to explain compile issues, suggest fixes, and help refine prose—supporting both cloud BYOK providers and local models."
+    q: "How does the built-in AI assistant edit my LaTeX code?",
+    a: "The AI chat box below the editor reads your active document (sending the system prompt once per session to save tokens) and suggests targeted edits instead of silently overwriting your file. Every suggestion includes Approve, Approve & Compile, Dismiss, and Undo controls so you always own the final document."
   },
   {
-    q: "What image formats can I upload into figures/?",
-    a: "TexPad accepts PNG, JPG, and PDF figures. Every upload is checked by file contents (not just extension) and automatically sanitized to remove spaces or special characters before inserting a ready-to-use \\begin{figure} block."
+    q: "Which AI providers and local models are supported?",
+    a: "Bring your own API key for OpenAI, Anthropic, Gemini, or TokenRouter (with configurable base URL and a built-in Test Key button), or connect a private local model such as Ollama or LM Studio over an HTTPS tunnel using the step-by-step Local Model Guide. Credentials are encrypted at rest and never returned to the browser."
+  },
+  {
+    q: "Can I jump between the PDF preview, sections, and LaTeX source?",
+    a: "Yes. Click anywhere on the rendered PDF preview to jump your editor cursor to that exact line via SyncTeX, or click any heading in the sidebar Sections outline to navigate long papers instantly."
+  },
+  {
+    q: "How does TexPad handle images and figures?",
+    a: "Upload PNG, JPG, or PDF files into figures/. TexPad validates file contents (not just extensions), sanitizes filenames for LaTeX compatibility, lets you rename or delete figures directly from the sidebar, and inserts ready-to-use \\begin{figure} blocks—supporting both figures/name.png and bare name.png paths."
   },
   {
     q: "Do compile errors dump giant raw logs?",
-    a: "Never. TexPad parses compiler output into concise, line-numbered cards. Clicking any error scrolls your cursor directly to the exact line in the editor."
+    a: "Never. TexPad parses compiler output into concise, line-numbered cards that jump straight to the failing line, and you can send trimmed error context to your configured AI model for a quick explanation and fix."
   }
 ];
 
@@ -215,7 +223,7 @@ export default function HomePage({
     if (!root) return;
     const targets = root.querySelectorAll<HTMLElement>(".reveal");
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      targets.forEach((node) => node.classList.add("is-visible"));
+      targets.forEach((node) => node.setAttribute("data-revealed", "true"));
       return;
     }
 
@@ -223,15 +231,19 @@ export default function HomePage({
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
-            entry.target.classList.add("is-visible");
+            entry.target.setAttribute("data-revealed", "true");
             observer.unobserve(entry.target);
           }
         });
       },
-      { root, threshold: 0.12 }
+      { root, threshold: 0.05 }
     );
 
-    targets.forEach((t) => observer.observe(t));
+    targets.forEach((t) => {
+      if (t.getAttribute("data-revealed") !== "true") {
+        observer.observe(t);
+      }
+    });
     return () => observer.disconnect();
   }, [projects.length]);
 

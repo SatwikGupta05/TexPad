@@ -1234,7 +1234,8 @@ select {
     transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.reveal.is-visible {
+.reveal.is-visible,
+.reveal[data-revealed="true"] {
   opacity: 1;
   transform: translateY(0);
 }
