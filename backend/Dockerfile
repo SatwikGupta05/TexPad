@@ -21,10 +21,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
-RUN mkdir -p /data
-
-ENV PRISM_DATA_DIR=/data \
-    PRISM_LATEXMK_BIN=latexmk
+ENV PRISM_LATEXMK_BIN=latexmk
 
 EXPOSE 8000
 

@@ -156,3 +156,26 @@ export interface SyncTexResponse {
   file: string | null;
   line: number | null;
 }
+
+export interface StatelessCompileFile {
+  path: string;
+  content_base64: string;
+}
+
+export interface StatelessCompileResponse extends CompileResponse {
+  pdf_base64: string | null;
+  synctex_base64: string | null;
+  work_dir_hint: string;
+}
+
+export interface StatelessAIConfig {
+  mode: AIMode;
+  cloud_provider: CloudProvider;
+  cloud_model: string;
+  cloud_base_url: string;
+  cloud_api_key: string;
+  local_url: string;
+  local_model: string;
+  local_token: string;
+  local_context_tokens: number;
+}

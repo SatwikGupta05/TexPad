@@ -56,12 +56,38 @@ def lookup_synctex_location(
     default_file: str = "main.tex",
     work_dir_hint: str = "",
 ) -> SyncTexLocation | None:
-    """Resolve a (page, x_pt, y_pt) click in top-down PDF points to (file, line)."""
+    """Resolve a (page, x_pt, y_pt) click in top-down PDF points from a .synctex.gz file."""
     if not synctex_gz_path.is_file() or page < 1:
+        return None
+    try:
+        raw_bytes = synctex_gz_path.read_bytes()
+    except OSError:
+        return None
+    return lookup_synctex_location_bytes(
+        raw_bytes=raw_bytes,
+        page=page,
+        x_pt=x_pt,
+        y_pt=y_pt,
+        project_files=project_files,
+        default_file=default_file,
+        work_dir_hint=work_dir_hint,
+    )
+
+
+def lookup_synctex_location_bytes(
+    raw_bytes: bytes,
+    page: int,
+    x_pt: float,
+    y_pt: float,
+    project_files: set[str],
+    default_file: str = "main.tex",
+    work_dir_hint: str = "",
+) -> SyncTexLocation | None:
+    """Resolve a (page, x_pt, y_pt) click in top-down PDF points from raw .synctex.gz bytes."""
+    if not raw_bytes or page < 1:
         return None
 
     try:
-        raw_bytes = synctex_gz_path.read_bytes()
         text = gzip.decompress(raw_bytes).decode("utf-8", errors="replace")
     except Exception:
         return None

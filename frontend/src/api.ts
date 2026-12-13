@@ -1,3 +1,23 @@
+import {
+  buildFigureSnippet as buildLocalFigureSnippet,
+  buildLocalCompilePayload,
+  createLocalProject,
+  deleteLocalProject,
+  deleteLocalProjectFile,
+  getLocalCompiledOutput,
+  getLocalProject,
+  getStoredAIConfig,
+  incrementLocalAIUsage,
+  listLocalProjects,
+  readLocalFigureBlob,
+  readLocalTextFile,
+  renameLocalImage,
+  saveLocalAIConfig,
+  saveLocalCompileOutput,
+  toPublicAISettings,
+  uploadLocalImage,
+  writeLocalTextFile
+} from "./localStore";
 import type {
   AIChatPayload,
   AIChatResponse,
@@ -10,9 +30,11 @@ import type {
   ExplainErrorResponse,
   FileContentResponse,
   ImageUploadResponse,
+  LocalHealthCheck,
   ProjectDetail,
   ProjectFileMeta,
   ProjectSummary,
+  StatelessCompileResponse,
   SyncTexResponse
 } from "./types";
 
@@ -34,37 +56,26 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export async function listProjects(): Promise<ProjectSummary[]> {
-  return requestJson<ProjectSummary[]>("/api/projects");
+  return listLocalProjects();
 }
 
 export async function createProject(name: string): Promise<ProjectDetail> {
-  return requestJson<ProjectDetail>("/api/projects", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name })
-  });
+  return createLocalProject(name);
 }
 
 export async function getProject(projectId: string): Promise<ProjectDetail> {
-  return requestJson<ProjectDetail>(`/api/projects/${encodeURIComponent(projectId)}`);
+  return getLocalProject(projectId);
 }
 
 export async function deleteProject(projectId: string): Promise<void> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
-    method: "DELETE"
-  });
-  if (!response.ok) {
-    throw new Error(`Failed to delete project (${response.status})`);
-  }
+  return deleteLocalProject(projectId);
 }
 
 export async function readTextFile(
   projectId: string,
   path: string
 ): Promise<FileContentResponse> {
-  return requestJson<FileContentResponse>(
-    `/api/projects/${encodeURIComponent(projectId)}/files/content?path=${encodeURIComponent(path)}`
-  );
+  return readLocalTextFile(projectId, path);
 }
 
 export async function writeTextFile(
@@ -72,49 +83,21 @@ export async function writeTextFile(
   path: string,
   content: string
 ): Promise<ProjectFileMeta> {
-  return requestJson<ProjectFileMeta>(
-    `/api/projects/${encodeURIComponent(projectId)}/files/content`,
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, content })
-    }
-  );
+  return writeLocalTextFile(projectId, path, content);
 }
 
 export async function deleteProjectFile(
   projectId: string,
   path: string
 ): Promise<void> {
-  const response = await fetch(
-    `/api/projects/${encodeURIComponent(projectId)}/files?path=${encodeURIComponent(path)}`,
-    { method: "DELETE" }
-  );
-  if (!response.ok) {
-    let message = `Failed to delete file (${response.status})`;
-    try {
-      const payload = (await response.json()) as { detail?: string };
-      if (payload.detail) message = payload.detail;
-    } catch {
-      // Ignore
-    }
-    throw new Error(message);
-  }
+  return deleteLocalProjectFile(projectId, path);
 }
 
 export async function uploadImage(
   projectId: string,
   file: File
 ): Promise<ImageUploadResponse> {
-  const formData = new FormData();
-  formData.append("file", file);
-  return requestJson<ImageUploadResponse>(
-    `/api/projects/${encodeURIComponent(projectId)}/images`,
-    {
-      method: "POST",
-      body: formData
-    }
-  );
+  return uploadLocalImage(projectId, file);
 }
 
 export async function renameImage(
@@ -122,93 +105,46 @@ export async function renameImage(
   path: string,
   newName: string
 ): Promise<ProjectFileMeta> {
-  return requestJson<ProjectFileMeta>(
-    `/api/projects/${encodeURIComponent(projectId)}/images`,
-    {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, new_name: newName })
-    }
-  );
+  return renameLocalImage(projectId, path, newName);
 }
 
 export async function deleteImage(
   projectId: string,
   path: string
 ): Promise<void> {
-  const response = await fetch(
-    `/api/projects/${encodeURIComponent(projectId)}/images?path=${encodeURIComponent(path)}`,
-    { method: "DELETE" }
-  );
-  if (!response.ok) {
-    let message = `Failed to delete image (${response.status})`;
-    try {
-      const payload = (await response.json()) as { detail?: string };
-      if (payload.detail) message = payload.detail;
-    } catch {
-      // Ignore
-    }
-    throw new Error(message);
-  }
+  return deleteLocalProjectFile(projectId, path);
 }
 
 export async function compileProject(projectId: string): Promise<CompileResponse> {
-  return requestJson<CompileResponse>(
-    `/api/projects/${encodeURIComponent(projectId)}/compile`,
-    { method: "POST" }
-  );
-}
-
-export async function getAISettings(): Promise<AISettings> {
-  return requestJson<AISettings>("/api/ai/settings");
-}
-
-export async function updateAISettings(
-  payload: AISettingsUpdatePayload
-): Promise<AISettings> {
-  return requestJson<AISettings>("/api/ai/settings", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-}
-
-export async function explainCompileError(
-  projectId: string,
-  payload: ExplainErrorPayload
-): Promise<ExplainErrorResponse> {
-  return requestJson<ExplainErrorResponse>(
-    `/api/projects/${encodeURIComponent(projectId)}/ai/explain-error`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    }
-  );
-}
-
-export async function testCloudKey(
-  payload: AITestKeyPayload
-): Promise<AITestKeyResponse> {
-  return requestJson<AITestKeyResponse>("/api/ai/test-key", {
+  const { main_file, files } = await buildLocalCompilePayload(projectId);
+  const res = await requestJson<StatelessCompileResponse>("/api/compile", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
+    body: JSON.stringify({ main_file, files })
   });
+  await saveLocalCompileOutput(projectId, res);
+  return {
+    success: res.success,
+    status: res.status,
+    summary: res.summary,
+    errors: res.errors,
+    duration_ms: res.duration_ms,
+    pdf_available: res.pdf_available
+  };
 }
 
-export async function sendAIChat(
+export async function getCompiledPdfBytes(
+  projectId: string
+): Promise<Uint8Array | null> {
+  const cached = await getLocalCompiledOutput(projectId);
+  return cached ? cached.pdfBytes : null;
+}
+
+export async function getFigureBlob(
   projectId: string,
-  payload: AIChatPayload
-): Promise<AIChatResponse> {
-  return requestJson<AIChatResponse>(
-    `/api/projects/${encodeURIComponent(projectId)}/ai/chat`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    }
-  );
+  path: string
+): Promise<Blob | null> {
+  return readLocalFigureBlob(projectId, path);
 }
 
 export async function lookupSyncTex(
@@ -217,35 +153,120 @@ export async function lookupSyncTex(
   x: number,
   y: number
 ): Promise<SyncTexResponse> {
-  return requestJson<SyncTexResponse>(
-    `/api/projects/${encodeURIComponent(projectId)}/synctex?page=${page}&x=${x.toFixed(2)}&y=${y.toFixed(2)}`
-  );
-}
-
-export function rawFileUrl(projectId: string, path: string): string {
-  return `/api/projects/${encodeURIComponent(projectId)}/files/raw?path=${encodeURIComponent(path)}`;
-}
-
-export function compiledPdfUrl(
-  projectId: string,
-  cacheBust: number,
-  download = false
-): string {
-  const base = `/api/projects/${encodeURIComponent(projectId)}/pdf?v=${cacheBust}`;
-  return download ? `${base}&download=1` : base;
+  const [cached, detail] = await Promise.all([
+    getLocalCompiledOutput(projectId),
+    getLocalProject(projectId)
+  ]);
+  if (!cached || !cached.synctexBase64) {
+    return { found: false, file: null, line: null };
+  }
+  return requestJson<SyncTexResponse>("/api/synctex", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      synctex_base64: cached.synctexBase64,
+      page,
+      x,
+      y,
+      project_files: detail.files.map((f) => f.path),
+      main_file: detail.main_file,
+      work_dir_hint: cached.workDirHint
+    })
+  });
 }
 
 export function buildFigureSnippet(relativePath: string): string {
-  const fileName = relativePath.split("/").pop() || "figure";
-  const stem = fileName.replace(/\.[^.]+$/, "");
-  const caption = stem.replace(/[_-]+/g, " ").trim() || "Figure caption";
-  const label = stem.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "figure";
-  return [
-    "\\begin{figure}[htbp]",
-    "    \\centering",
-    `    \\includegraphics[width=0.8\\linewidth]{${relativePath}}`,
-    `    \\caption{${caption}}`,
-    `    \\label{fig:${label}}`,
-    "\\end{figure}"
-  ].join("\n");
+  return buildLocalFigureSnippet(relativePath);
+}
+
+export async function getAISettings(): Promise<AISettings> {
+  return toPublicAISettings(getStoredAIConfig());
+}
+
+export async function updateAISettings(
+  payload: AISettingsUpdatePayload
+): Promise<AISettings> {
+  const saved = saveLocalAIConfig(payload);
+  let healthCheck: LocalHealthCheck | null = null;
+  if (payload.mode === "local" && saved.config.local_url) {
+    healthCheck = await requestJson<LocalHealthCheck>("/api/ai/test-local", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        local_url: saved.config.local_url,
+        local_token: saved.config.local_token
+      })
+    });
+  }
+  return toPublicAISettings(saved.config, healthCheck);
+}
+
+export async function testCloudKey(
+  payload: AITestKeyPayload
+): Promise<AITestKeyResponse> {
+  const stored = getStoredAIConfig();
+  const candidateKey = (payload.cloud_api_key || "").trim() || stored.cloud_api_key;
+  if (!candidateKey) {
+    throw new Error("Enter an API key first to test.");
+  }
+  return requestJson<AITestKeyResponse>("/api/ai/test-key", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      cloud_provider: payload.cloud_provider,
+      cloud_base_url: payload.cloud_base_url ?? stored.cloud_base_url,
+      cloud_api_key: candidateKey
+    })
+  });
+}
+
+export async function explainCompileError(
+  projectId: string,
+  payload: ExplainErrorPayload
+): Promise<ExplainErrorResponse> {
+  const aiConfig = getStoredAIConfig();
+  let sourceText = "";
+  try {
+    sourceText = (await readLocalTextFile(projectId, payload.file)).content;
+  } catch {
+    sourceText = "";
+  }
+  const res = await requestJson<ExplainErrorResponse>("/api/ai/explain-error", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      file: payload.file,
+      line: payload.line,
+      message: payload.message,
+      source_text: sourceText,
+      ai_config: aiConfig
+    })
+  });
+  const usageCount = incrementLocalAIUsage();
+  return { ...res, usage_count: usageCount };
+}
+
+export async function sendAIChat(
+  projectId: string,
+  payload: AIChatPayload
+): Promise<AIChatResponse> {
+  const aiConfig = getStoredAIConfig();
+  const [fileResp, detail] = await Promise.all([
+    readLocalTextFile(projectId, payload.file),
+    getLocalProject(projectId)
+  ]);
+  const res = await requestJson<AIChatResponse>("/api/ai/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      file: payload.file,
+      source_text: fileResp.content,
+      project_paths: detail.files.map((f) => f.path),
+      instruction: payload.instruction,
+      history: payload.history,
+      ai_config: aiConfig
+    })
+  });
+  const usageCount = incrementLocalAIUsage();
+  return { ...res, usage_count: usageCount };
 }

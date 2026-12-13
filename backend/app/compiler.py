@@ -7,7 +7,9 @@ import shutil
 import subprocess
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 from .schemas import CompileErrorItem, CompileResponse
 from .storage import LocalObjectStorage
@@ -49,6 +51,18 @@ def apply_default_margins(tex_source: str) -> str:
         tex_source,
         count=1,
     )
+
+
+@dataclass(frozen=True)
+class StatelessCompileResult:
+    success: bool
+    status: Literal["success", "error", "timeout", "unavailable"]
+    summary: str
+    errors: list[CompileErrorItem]
+    duration_ms: int
+    pdf_bytes: bytes | None = None
+    synctex_bytes: bytes | None = None
+    work_dir_hint: str = ""
 
 
 def _clean_error_message(message: str) -> str:
@@ -178,6 +192,196 @@ def resolve_compiler_command(
     return None
 
 
+def _compile_workdir(
+    work_dir: Path,
+    main_file: str,
+    latexmk_bin: str,
+    timeout_seconds: int,
+    start: float,
+) -> StatelessCompileResult:
+    """Compile LaTeX inside an already-populated disposable temporary directory."""
+    # Also make uploaded figures/<name> reachable by bare filename in the disposable
+    # compile directory so pasted LaTeX using \includegraphics{name.png} works too.
+    figures_dir = work_dir / "figures"
+    if figures_dir.is_dir():
+        for fig_file in figures_dir.iterdir():
+            if fig_file.is_file():
+                root_alias = work_dir / fig_file.name
+                if not root_alias.exists():
+                    shutil.copy2(fig_file, root_alias)
+
+    main_path = work_dir / main_file
+    if not main_path.is_file():
+        duration_ms = int((time.monotonic() - start) * 1000)
+        return StatelessCompileResult(
+            success=False,
+            status="error",
+            summary=f"Main file '{main_file}' was not found in the project.",
+            errors=[
+                CompileErrorItem(
+                    file=main_file,
+                    line=None,
+                    message=f"Main file '{main_file}' is missing.",
+                )
+            ],
+            duration_ms=duration_ms,
+        )
+
+    # Apply modern 1-inch margins automatically during compilation when a standard
+    # LaTeX class (article/report/book) does not already configure page geometry.
+    try:
+        original_tex = main_path.read_text(encoding="utf-8")
+        updated_tex = apply_default_margins(original_tex)
+        if updated_tex != original_tex:
+            main_path.write_text(updated_tex, encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        pass
+
+    resolved = resolve_compiler_command(latexmk_bin, main_file)
+    if resolved is None:
+        duration_ms = int((time.monotonic() - start) * 1000)
+        return StatelessCompileResult(
+            success=False,
+            status="unavailable",
+            summary=(
+                f"No LaTeX compiler ('{latexmk_bin}', 'tectonic', or 'pdflatex') "
+                "was found on this system."
+            ),
+            errors=[
+                CompileErrorItem(
+                    file=main_file,
+                    line=None,
+                    message=(
+                        f"LaTeX compiler '{latexmk_bin}' (or 'tectonic' / 'pdflatex') "
+                        "is not installed or not on PATH."
+                    ),
+                )
+            ],
+            duration_ms=duration_ms,
+        )
+
+    compiler_name, cmd = resolved
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=work_dir,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_seconds,
+        )
+    except FileNotFoundError:
+        duration_ms = int((time.monotonic() - start) * 1000)
+        return StatelessCompileResult(
+            success=False,
+            status="unavailable",
+            summary=(
+                f"Compiler '{compiler_name}' was not found on this system. "
+                "Install Tectonic, TeX Live, or MiKTeX to enable PDF compilation."
+            ),
+            errors=[
+                CompileErrorItem(
+                    file=main_file,
+                    line=None,
+                    message=f"LaTeX compiler '{compiler_name}' is not installed or not on PATH.",
+                )
+            ],
+            duration_ms=duration_ms,
+        )
+    except subprocess.TimeoutExpired:
+        duration_ms = int((time.monotonic() - start) * 1000)
+        return StatelessCompileResult(
+            success=False,
+            status="timeout",
+            summary=f"Compilation timed out after {timeout_seconds}s.",
+            errors=[
+                CompileErrorItem(
+                    file=main_file,
+                    line=None,
+                    message=(
+                        f"Compile exceeded {timeout_seconds}s limit "
+                        "(possible infinite loop or very large document)."
+                    ),
+                )
+            ],
+            duration_ms=duration_ms,
+        )
+
+    duration_ms = int((time.monotonic() - start) * 1000)
+    stem = PurePosixPath(main_file).stem
+    output_pdf = work_dir / f"{stem}.pdf"
+    log_file = work_dir / f"{stem}.log"
+    log_text = (
+        log_file.read_text(encoding="utf-8", errors="replace")
+        if log_file.is_file()
+        else ""
+    )
+
+    if proc.returncode == 0 and output_pdf.is_file():
+        synctex_file = work_dir / f"{stem}.synctex.gz"
+        return StatelessCompileResult(
+            success=True,
+            status="success",
+            summary=f"Compiled {main_file} successfully in {duration_ms} ms.",
+            errors=[],
+            duration_ms=duration_ms,
+            pdf_bytes=output_pdf.read_bytes(),
+            synctex_bytes=synctex_file.read_bytes() if synctex_file.is_file() else None,
+            work_dir_hint=work_dir.name,
+        )
+
+    parsed_errors = parse_latex_errors(
+        log_text=log_text,
+        stderr_text=proc.stderr or "",
+        default_file=main_file,
+    )
+    if not parsed_errors:
+        parsed_errors = [
+            CompileErrorItem(
+                file=main_file,
+                line=None,
+                message="LaTeX compilation failed. Check syntax and missing packages.",
+            )
+        ]
+
+    return StatelessCompileResult(
+        success=False,
+        status="error",
+        summary=f"Compilation failed with {len(parsed_errors)} error(s).",
+        errors=parsed_errors,
+        duration_ms=duration_ms,
+    )
+
+
+def compile_in_memory(
+    main_file: str,
+    files: dict[str, bytes],
+    latexmk_bin: str,
+    timeout_seconds: int,
+) -> StatelessCompileResult:
+    """Compile an in-memory map of project files in a disposable directory with zero persistence."""
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="prism_compile_") as tmp_dir_str:
+        work_dir = Path(tmp_dir_str).resolve()
+        for rel_path, data in files.items():
+            norm = LocalObjectStorage.normalize_relative_path(rel_path)
+            target = (work_dir / norm).resolve()
+            if not target.is_relative_to(work_dir):
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+
+        return _compile_workdir(
+            work_dir=work_dir,
+            main_file=main_file,
+            latexmk_bin=latexmk_bin,
+            timeout_seconds=timeout_seconds,
+            start=start,
+        )
+
+
 def compile_project(
     project_id: str,
     main_file: str,
@@ -193,163 +397,23 @@ def compile_project(
     with tempfile.TemporaryDirectory(prefix="prism_compile_") as tmp_dir_str:
         work_dir = Path(tmp_dir_str)
         storage.copy_project_files_to_dir(project_id, work_dir, project_file_paths)
-
-        # Also make uploaded figures/<name> reachable by bare filename in the disposable
-        # compile directory so pasted LaTeX using \includegraphics{name.png} works too.
-        figures_dir = work_dir / "figures"
-        if figures_dir.is_dir():
-            for fig_file in figures_dir.iterdir():
-                if fig_file.is_file():
-                    root_alias = work_dir / fig_file.name
-                    if not root_alias.exists():
-                        shutil.copy2(fig_file, root_alias)
-
-        main_path = work_dir / main_file
-        if not main_path.is_file():
-            duration_ms = int((time.monotonic() - start) * 1000)
-            return CompileResponse(
-                success=False,
-                status="error",
-                summary=f"Main file '{main_file}' was not found in the project.",
-                errors=[
-                    CompileErrorItem(
-                        file=main_file,
-                        line=None,
-                        message=f"Main file '{main_file}' is missing.",
-                    )
-                ],
-                duration_ms=duration_ms,
-                pdf_available=pdf_dest.is_file(),
-            )
-
-        # Apply modern 1-inch margins automatically during compilation when a standard
-        # LaTeX class (article/report/book) does not already configure page geometry.
-        try:
-            original_tex = main_path.read_text(encoding="utf-8")
-            updated_tex = apply_default_margins(original_tex)
-            if updated_tex != original_tex:
-                main_path.write_text(updated_tex, encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            pass
-
-        resolved = resolve_compiler_command(latexmk_bin, main_file)
-        if resolved is None:
-            duration_ms = int((time.monotonic() - start) * 1000)
-            return CompileResponse(
-                success=False,
-                status="unavailable",
-                summary=(
-                    f"No LaTeX compiler ('{latexmk_bin}', 'tectonic', or 'pdflatex') "
-                    "was found on this system."
-                ),
-                errors=[
-                    CompileErrorItem(
-                        file=main_file,
-                        line=None,
-                        message=(
-                            f"LaTeX compiler '{latexmk_bin}' (or 'tectonic' / 'pdflatex') "
-                            "is not installed or not on PATH."
-                        ),
-                    )
-                ],
-                duration_ms=duration_ms,
-                pdf_available=pdf_dest.is_file(),
-            )
-
-        compiler_name, cmd = resolved
-
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=work_dir,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout_seconds,
-            )
-        except FileNotFoundError:
-            duration_ms = int((time.monotonic() - start) * 1000)
-            return CompileResponse(
-                success=False,
-                status="unavailable",
-                summary=(
-                    f"Compiler '{compiler_name}' was not found on this system. "
-                    "Install Tectonic, TeX Live, or MiKTeX to enable PDF compilation."
-                ),
-                errors=[
-                    CompileErrorItem(
-                        file=main_file,
-                        line=None,
-                        message=f"LaTeX compiler '{compiler_name}' is not installed or not on PATH.",
-                    )
-                ],
-                duration_ms=duration_ms,
-                pdf_available=pdf_dest.is_file(),
-            )
-        except subprocess.TimeoutExpired:
-            duration_ms = int((time.monotonic() - start) * 1000)
-            return CompileResponse(
-                success=False,
-                status="timeout",
-                summary=f"Compilation timed out after {timeout_seconds}s.",
-                errors=[
-                    CompileErrorItem(
-                        file=main_file,
-                        line=None,
-                        message=(
-                            f"Compile exceeded {timeout_seconds}s limit "
-                            "(possible infinite loop or very large document)."
-                        ),
-                    )
-                ],
-                duration_ms=duration_ms,
-                pdf_available=pdf_dest.is_file(),
-            )
-
-        duration_ms = int((time.monotonic() - start) * 1000)
-        stem = PurePosixPath(main_file).stem
-        output_pdf = work_dir / f"{stem}.pdf"
-        log_file = work_dir / f"{stem}.log"
-        log_text = (
-            log_file.read_text(encoding="utf-8", errors="replace")
-            if log_file.is_file()
-            else ""
+        result = _compile_workdir(
+            work_dir=work_dir,
+            main_file=main_file,
+            latexmk_bin=latexmk_bin,
+            timeout_seconds=timeout_seconds,
+            start=start,
         )
-
-        if proc.returncode == 0 and output_pdf.is_file():
-            storage.save_compiled_pdf(project_id, output_pdf.read_bytes())
-            synctex_file = work_dir / f"{stem}.synctex.gz"
-            if synctex_file.is_file():
-                storage.save_compiled_synctex(project_id, synctex_file.read_bytes())
-            return CompileResponse(
-                success=True,
-                status="success",
-                summary=f"Compiled {main_file} successfully in {duration_ms} ms.",
-                errors=[],
-                duration_ms=duration_ms,
-                pdf_available=True,
-            )
-
-        parsed_errors = parse_latex_errors(
-            log_text=log_text,
-            stderr_text=proc.stderr or "",
-            default_file=main_file,
-        )
-        if not parsed_errors:
-            parsed_errors = [
-                CompileErrorItem(
-                    file=main_file,
-                    line=None,
-                    message="LaTeX compilation failed. Check syntax and missing packages.",
-                )
-            ]
+        if result.success and result.pdf_bytes is not None:
+            storage.save_compiled_pdf(project_id, result.pdf_bytes)
+            if result.synctex_bytes is not None:
+                storage.save_compiled_synctex(project_id, result.synctex_bytes)
 
         return CompileResponse(
-            success=False,
-            status="error",
-            summary=f"Compilation failed with {len(parsed_errors)} error(s).",
-            errors=parsed_errors,
-            duration_ms=duration_ms,
-            pdf_available=pdf_dest.is_file(),
+            success=result.success,
+            status=result.status,
+            summary=result.summary,
+            errors=result.errors,
+            duration_ms=result.duration_ms,
+            pdf_available=True if (result.success and result.pdf_bytes is not None) else pdf_dest.is_file(),
         )

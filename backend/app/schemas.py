@@ -173,3 +173,69 @@ class SyncTexResponse(BaseModel):
     found: bool
     file: str | None = None
     line: int | None = None
+
+
+class StatelessCompileFile(BaseModel):
+    path: str = Field(..., min_length=1, max_length=255)
+    content_base64: str
+
+
+class StatelessCompileRequest(BaseModel):
+    main_file: str = Field(default="main.tex", min_length=1, max_length=255)
+    files: list[StatelessCompileFile] = Field(..., min_length=1, max_length=200)
+
+
+class StatelessCompileResponse(BaseModel):
+    success: bool
+    status: Literal["success", "error", "timeout", "unavailable"]
+    summary: str
+    errors: list[CompileErrorItem] = Field(default_factory=list)
+    duration_ms: int
+    pdf_available: bool
+    pdf_base64: str | None = None
+    synctex_base64: str | None = None
+    work_dir_hint: str = ""
+
+
+class StatelessSyncTexRequest(BaseModel):
+    synctex_base64: str = Field(..., min_length=1)
+    page: int = Field(..., ge=1)
+    x: float
+    y: float
+    project_files: list[str] = Field(default_factory=list)
+    main_file: str = Field(default="main.tex", min_length=1, max_length=255)
+    work_dir_hint: str = ""
+
+
+class StatelessAIConfig(BaseModel):
+    mode: Literal["cloud", "local"] = "cloud"
+    cloud_provider: Literal["openai", "anthropic", "gemini", "tokenrouter"] = "openai"
+    cloud_model: str = Field(default="gpt-4o-mini", min_length=1, max_length=120)
+    cloud_base_url: str = ""
+    cloud_api_key: str = ""
+    local_url: str = ""
+    local_model: str = ""
+    local_token: str = ""
+    local_context_tokens: int = Field(default=4096, ge=256, le=200000)
+
+
+class StatelessLocalTestRequest(BaseModel):
+    local_url: str = Field(..., min_length=1)
+    local_token: str = ""
+
+
+class StatelessExplainErrorRequest(BaseModel):
+    file: str = Field(..., min_length=1, max_length=255)
+    line: int | None = None
+    message: str = Field(..., min_length=1, max_length=4000)
+    source_text: str = ""
+    ai_config: StatelessAIConfig
+
+
+class StatelessAIChatRequest(BaseModel):
+    file: str = Field(..., min_length=1, max_length=255)
+    source_text: str = ""
+    project_paths: list[str] = Field(default_factory=list)
+    instruction: str = Field(..., min_length=1, max_length=4000)
+    history: list[AIChatTurn] = Field(default_factory=list)
+    ai_config: StatelessAIConfig

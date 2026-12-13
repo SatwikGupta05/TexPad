@@ -14,7 +14,7 @@ export interface PdfClickPayload {
 }
 
 interface PdfPreviewProps {
-  url: string;
+  pdfBytes: Uint8Array | null;
   onPageClick?: (payload: PdfClickPayload) => void;
 }
 
@@ -81,7 +81,10 @@ function extractHitText(
   return { clickedWord, phrase };
 }
 
-export default function PdfPreview({ url, onPageClick }: PdfPreviewProps) {
+export default function PdfPreview({
+  pdfBytes: propPdfBytes,
+  onPageClick
+}: PdfPreviewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const onPageClickRef = useRef(onPageClick);
   onPageClickRef.current = onPageClick;
@@ -90,34 +93,7 @@ export default function PdfPreview({ url, onPageClick }: PdfPreviewProps) {
   const [numPages, setNumPages] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-    setLoading(true);
-    setError(null);
-
-    fetch(url, { cache: "no-store", signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(`Failed to load PDF (${res.status})`);
-        }
-        const buf = await res.arrayBuffer();
-        if (!active) return;
-        setPdfBytes(new Uint8Array(buf));
-      })
-      .catch((err: unknown) => {
-        if (!active || controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : "Failed to load PDF.");
-        setLoading(false);
-      });
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [url]);
+  const pdfBytes = propPdfBytes;
 
   useEffect(() => {
     const container = containerRef.current;

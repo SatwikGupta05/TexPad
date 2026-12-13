@@ -350,9 +350,9 @@ export default function AISettingsModal({
             <div className="ai-privacy-box">
               <Shield size={14} />
               <span>
-                Your key is encrypted at rest and never returned to the browser.
-                Only the active section and trimmed compile error are sent to{" "}
-                <strong>{cloudProvider}</strong>.
+                Your key and project files are saved only in your browser on this
+                device — never stored on the server. Only the active section and
+                prompt are relayed to <strong>{cloudProvider}</strong>.
               </span>
             </div>
           </div>
@@ -465,9 +465,10 @@ export default function AISettingsModal({
             <div className="ai-privacy-box">
               <Shield size={14} />
               <span>
-                Your document text is <strong>not sent to a third-party AI company</strong>.
-                Tokens are encrypted at rest and never returned to the browser.
-                Saving tests <code>/v1/models</code> over HTTPS.
+                Your document text is{" "}
+                <strong>not sent to a third-party AI company</strong>. Your
+                tunnel token stays in your browser on this device and is never
+                saved on the server.
               </span>
             </div>
           </div>

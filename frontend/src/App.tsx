@@ -18,17 +18,17 @@ import {
 import {
   buildFigureSnippet,
   compileProject,
-  compiledPdfUrl,
   createProject,
   deleteImage,
   deleteProject,
   deleteProjectFile,
   explainCompileError,
   getAISettings,
+  getCompiledPdfBytes,
+  getFigureBlob,
   getProject,
   listProjects,
   lookupSyncTex,
-  rawFileUrl,
   readTextFile,
   renameImage,
   sendAIChat,
@@ -72,6 +72,37 @@ function getProjectIdFromPath(pathname: string): string | null {
 
 function isLocalGuidePath(pathname: string): boolean {
   return /^\/guide\/local-model\/?$/.test(pathname);
+}
+
+function LocalFigureThumb({
+  projectId,
+  path,
+  updatedAt
+}: {
+  projectId: string;
+  path: string;
+  updatedAt: string;
+}) {
+  const [src, setSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    void getFigureBlob(projectId, path).then((blob) => {
+      if (!active || !blob) return;
+      objectUrl = URL.createObjectURL(blob);
+      setSrc(objectUrl);
+    });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [projectId, path, updatedAt]);
+
+  if (!src) {
+    return <div className="figure-pdf-thumb">IMG</div>;
+  }
+  return <img className="figure-thumb" src={src} alt={path} />;
 }
 
 function applyProposedEditToText(
@@ -156,7 +187,7 @@ export default function App() {
   const [compiling, setCompiling] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
   const [compileResult, setCompileResult] = useState<CompileResponse | null>(null);
-  const [pdfVersion, setPdfVersion] = useState<number>(1);
+  const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerInfo, setBannerInfo] = useState<string | null>(null);
 
@@ -374,7 +405,10 @@ export default function App() {
         setAiExplanation(null);
         setAiErrorMsg(null);
         if (detail.pdf_available) {
-          setPdfVersion((v) => v + 1);
+          const cachedPdf = await getCompiledPdfBytes(detail.id);
+          setPdfBytes(cachedPdf);
+        } else {
+          setPdfBytes(null);
         }
         const preferred =
           targetFile ||
@@ -403,6 +437,7 @@ export default function App() {
     } else {
       setCurrentProject(null);
       setCompileResult(null);
+      setPdfBytes(null);
       setBannerInfo(null);
       void refreshProjects();
     }
@@ -460,7 +495,8 @@ export default function App() {
           : prev
       );
       if (result.success) {
-        setPdfVersion((v) => v + 1);
+        const compiledBytes = await getCompiledPdfBytes(currentProject.id);
+        setPdfBytes(compiledBytes);
       }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Compile request failed.");
@@ -809,7 +845,8 @@ export default function App() {
               : prev
           );
           if (result.success) {
-            setPdfVersion((v) => v + 1);
+            const compiledBytes = await getCompiledPdfBytes(currentProject.id);
+            setPdfBytes(compiledBytes);
           }
         } finally {
           setCompiling(false);
@@ -990,6 +1027,24 @@ export default function App() {
       });
       view.focus();
     }
+  };
+
+  const handleDownloadPdf = () => {
+    if (!currentProject || !pdfBytes) return;
+    const safeName =
+      currentProject.name.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") ||
+      "document";
+    const copy = new Uint8Array(pdfBytes.byteLength);
+    copy.set(pdfBytes);
+    const blob = new Blob([copy.buffer], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${safeName}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   const renderStatusPill = () => {
@@ -1203,15 +1258,15 @@ export default function App() {
               {compiling && <Loader2 size={13} className="spin" />}
               <span>{compiling ? "Compiling" : "Compile"}</span>
             </button>
-            {currentProject?.pdf_available && (
-              <a
+            {currentProject?.pdf_available && pdfBytes && (
+              <button
+                type="button"
                 className="btn-download-pdf"
-                href={compiledPdfUrl(currentProject.id, pdfVersion, true)}
-                download={`${currentProject.name}.pdf`}
+                onClick={handleDownloadPdf}
                 title="Download PDF"
               >
                 PDF
-              </a>
+              </button>
             )}
           </div>
         </div>
@@ -1383,10 +1438,10 @@ export default function App() {
                     <div key={fig.id} className="figure-card">
                       <div className="figure-row">
                         {fig.kind === "image" && currentProject ? (
-                          <img
-                            className="figure-thumb"
-                            src={rawFileUrl(currentProject.id, fig.path)}
-                            alt={fig.path}
+                          <LocalFigureThumb
+                            projectId={currentProject.id}
+                            path={fig.path}
+                            updatedAt={fig.updated_at}
                           />
                         ) : (
                           <div className="figure-pdf-thumb">PDF</div>
@@ -1675,9 +1730,9 @@ export default function App() {
               </div>
             )}
 
-            {currentProject?.pdf_available ? (
+            {currentProject?.pdf_available && pdfBytes ? (
               <PdfPreview
-                url={compiledPdfUrl(currentProject.id, pdfVersion)}
+                pdfBytes={pdfBytes}
                 onPageClick={(payload) => void handlePdfClick(payload)}
               />
             ) : (

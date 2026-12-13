@@ -114,7 +114,7 @@ const FAQS = [
   },
   {
     q: "Which AI providers and local models are supported?",
-    a: "Bring your own API key for OpenAI, Anthropic, Gemini, or TokenRouter (with configurable base URL and a built-in Test Key button), or connect a private local model such as Ollama or LM Studio over an HTTPS tunnel using the step-by-step Local Model Guide. Credentials are encrypted at rest and never returned to the browser."
+    a: "Bring your own API key for OpenAI, Anthropic, Gemini, or TokenRouter (with configurable base URL and a built-in Test Key button), or connect a private local model such as Ollama or LM Studio over an HTTPS tunnel using the step-by-step Local Model Guide. Your projects, figures, and credentials stay locally in your browser on your own device — never saved on the server."
   },
   {
     q: "Can I jump between the PDF preview, sections, and LaTeX source?",
