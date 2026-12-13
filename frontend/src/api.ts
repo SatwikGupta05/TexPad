@@ -1,4 +1,6 @@
 import type {
+  AIChatPayload,
+  AIChatResponse,
   AISettings,
   AISettingsUpdatePayload,
   AITestKeyPayload,
@@ -192,6 +194,20 @@ export async function testCloudKey(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   });
+}
+
+export async function sendAIChat(
+  projectId: string,
+  payload: AIChatPayload
+): Promise<AIChatResponse> {
+  return requestJson<AIChatResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/ai/chat`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }
+  );
 }
 
 export function rawFileUrl(projectId: string, path: string): string {

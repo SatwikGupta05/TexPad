@@ -36,10 +36,15 @@ import {
   rawFileUrl,
   readTextFile,
   renameImage,
+  sendAIChat,
   uploadImage,
   writeTextFile
 } from "./api";
 import AISettingsModal from "./AISettingsModal";
+import EditorChatBox, {
+  type EditorChatEditEntry,
+  type EditorChatMessage
+} from "./EditorChatBox";
 import HomePage from "./HomePage";
 import {
   latexLanguage,
@@ -71,6 +76,63 @@ function getProjectIdFromPath(pathname: string): string | null {
 
 function isLocalGuidePath(pathname: string): boolean {
   return /^\/guide\/local-model\/?$/.test(pathname);
+}
+
+function applyProposedEditToText(
+  source: string,
+  target: string,
+  replacement: string
+): string | null {
+  const normalizedDoc = source.replace(/\r\n/g, "\n");
+  if (target === "__FULL_DOCUMENT__") {
+    return replacement;
+  }
+  if (target === "__APPEND_BEFORE_END__" || target === "") {
+    const endIdx = normalizedDoc.lastIndexOf("\\end{document}");
+    if (endIdx !== -1) {
+      const before = normalizedDoc.slice(0, endIdx).replace(/\s+$/, "");
+      return `${before}\n\n${replacement}\n\n${normalizedDoc.slice(endIdx)}`;
+    }
+    return `${normalizedDoc.replace(/\s+$/, "")}\n\n${replacement}\n`;
+  }
+
+  const normalizedTarget = target.replace(/\r\n/g, "\n");
+  const exactIdx = normalizedDoc.indexOf(normalizedTarget);
+  if (exactIdx !== -1) {
+    return (
+      normalizedDoc.slice(0, exactIdx) +
+      replacement +
+      normalizedDoc.slice(exactIdx + normalizedTarget.length)
+    );
+  }
+
+  // Fallback: match lines ignoring leading/trailing whitespace differences
+  const docLines = normalizedDoc.split("\n");
+  const targetLines = normalizedTarget
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l, i, arr) => !(l === "" && (i === 0 || i === arr.length - 1)));
+  if (targetLines.length > 0) {
+    for (let i = 0; i <= docLines.length - targetLines.length; i++) {
+      let matched = true;
+      for (let j = 0; j < targetLines.length; j++) {
+        if (docLines[i + j].trim() !== targetLines[j]) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) {
+        const nextLines = [
+          ...docLines.slice(0, i),
+          replacement,
+          ...docLines.slice(i + targetLines.length)
+        ];
+        return nextLines.join("\n");
+      }
+    }
+  }
+
+  return null;
 }
 
 export default function App() {
@@ -120,6 +182,25 @@ export default function App() {
   const [copiedFix, setCopiedFix] = useState<boolean>(false);
   const [lastNonGuidePath, setLastNonGuidePath] = useState<string>("/");
 
+  const [chatMessages, setChatMessages] = useState<EditorChatMessage[]>([]);
+  const [chatSending, setChatSending] = useState<boolean>(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    const saved = Number(localStorage.getItem("texpad.sidebarWidth"));
+    return Number.isFinite(saved) && saved >= 180 && saved <= 480 ? saved : 270;
+  });
+  const [editorPercent, setEditorPercent] = useState<number>(() => {
+    const saved = Number(localStorage.getItem("texpad.editorPercent"));
+    return Number.isFinite(saved) && saved >= 25 && saved <= 75 ? saved : 50;
+  });
+  const [chatHeight, setChatHeight] = useState<number>(() => {
+    const saved = Number(localStorage.getItem("texpad.chatHeight"));
+    return Number.isFinite(saved) && saved >= 130 && saved <= 520 ? saved : 210;
+  });
+  const [resizingActive, setResizingActive] = useState<boolean>(false);
+
+  const splitContainerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<ReactCodeMirrorRef>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -155,6 +236,77 @@ export default function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  useEffect(() => {
+    localStorage.setItem("texpad.sidebarWidth", String(Math.round(sidebarWidth)));
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    localStorage.setItem("texpad.editorPercent", String(Math.round(editorPercent)));
+  }, [editorPercent]);
+
+  useEffect(() => {
+    localStorage.setItem("texpad.chatHeight", String(Math.round(chatHeight)));
+  }, [chatHeight]);
+
+  const startResizeSidebar = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    setResizingActive(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.max(180, Math.min(480, startWidth + (ev.clientX - startX)));
+      setSidebarWidth(next);
+    };
+    const onUp = () => {
+      setResizingActive(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const startResizeEditorPreview = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const container = splitContainerRef.current;
+    if (!container) return;
+    setResizingActive(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+      setEditorPercent(Math.max(25, Math.min(75, pct)));
+    };
+    const onUp = () => {
+      setResizingActive(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const startResizeChat = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = chatHeight;
+    setResizingActive(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.max(130, Math.min(520, startH + (startY - ev.clientY)));
+      setChatHeight(next);
+    };
+    const onUp = () => {
+      setResizingActive(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   const refreshAISettings = useCallback(async () => {
     try {
@@ -203,6 +355,10 @@ export default function App() {
         const detail = await getProject(projectId);
         setCurrentProject(detail);
         setCompileResult(null);
+        setChatMessages([]);
+        setChatError(null);
+        setAiExplanation(null);
+        setAiErrorMsg(null);
         if (detail.pdf_available) {
           setPdfVersion((v) => v + 1);
         }
@@ -523,6 +679,180 @@ export default function App() {
       setTimeout(() => setCopiedFix(false), 1800);
     } catch {
       insertSnippetAtCursor(text);
+    }
+  };
+
+  const handleSendEditorChat = async (instruction: string) => {
+    if (!currentProject || !activeFilePath) return;
+    setChatError(null);
+    const savedOk = await handleSave();
+    if (!savedOk) return;
+
+    const historyPayload = chatMessages.slice(-6).map((m) => ({
+      role: m.role,
+      content: m.content
+    }));
+    const userMsg: EditorChatMessage = {
+      id: `u-${Date.now()}`,
+      role: "user",
+      content: instruction
+    };
+    setChatMessages((prev) => [...prev, userMsg]);
+    setChatSending(true);
+
+    try {
+      const res = await sendAIChat(currentProject.id, {
+        file: activeFilePath,
+        instruction,
+        history: historyPayload
+      });
+
+      setAiSettings((prev) =>
+        prev ? { ...prev, usage_count: res.usage_count } : prev
+      );
+
+      const assistantMsg: EditorChatMessage = {
+        id: `a-${Date.now()}`,
+        role: "assistant",
+        content: res.reply,
+        file: res.file,
+        edits: res.edits.map((e) => ({ ...e, status: "pending" })),
+        meta: `${res.model} · ${res.estimated_input_tokens}/${res.context_limit_tokens} tok${
+          res.system_prompt_sent ? " · sys" : ""
+        }${res.was_trimmed ? " · trimmed" : ""}`
+      };
+      setChatMessages((prev) => [...prev, assistantMsg]);
+    } catch (err) {
+      setChatError(
+        err instanceof Error ? err.message : "AI chat request failed."
+      );
+    } finally {
+      setChatSending(false);
+    }
+  };
+
+  const handleApproveChatEdit = async (
+    messageId: string,
+    editIndex: number,
+    file: string,
+    edit: EditorChatEditEntry,
+    compileAfter: boolean
+  ) => {
+    if (!currentProject) return;
+    setChatError(null);
+    try {
+      const currentText =
+        activeFilePath === file
+          ? editorValue
+          : (await readTextFile(currentProject.id, file)).content;
+      const nextText = applyProposedEditToText(
+        currentText,
+        edit.target,
+        edit.replacement
+      );
+      if (nextText === null) {
+        setChatError(
+          `Could not locate exact target text in ${file}. The file may have been modified since the suggestion.`
+        );
+        return;
+      }
+
+      await writeTextFile(currentProject.id, file, nextText);
+      if (activeFilePath === file) {
+        setEditorValue(nextText);
+        setSavedValue(nextText);
+      }
+      const refreshed = await getProject(currentProject.id);
+      setCurrentProject(refreshed);
+
+      setChatMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.edits
+            ? {
+                ...m,
+                edits: m.edits.map((item, i) =>
+                  i === editIndex
+                    ? { ...item, status: "applied", previousCode: currentText }
+                    : item
+                )
+              }
+            : m
+        )
+      );
+
+      if (compileAfter) {
+        setCompiling(true);
+        try {
+          const result = await compileProject(currentProject.id);
+          setCompileResult(result);
+          setCurrentProject((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  last_compile_status: result.status,
+                  pdf_available: result.pdf_available
+                }
+              : prev
+          );
+          if (result.success) {
+            setPdfVersion((v) => v + 1);
+          }
+        } finally {
+          setCompiling(false);
+        }
+      }
+    } catch (err) {
+      setChatError(
+        err instanceof Error ? err.message : "Failed to apply AI edit."
+      );
+    }
+  };
+
+  const handleDismissChatEdit = (messageId: string, editIndex: number) => {
+    setChatMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId && m.edits
+          ? {
+              ...m,
+              edits: m.edits.map((item, i) =>
+                i === editIndex ? { ...item, status: "dismissed" } : item
+              )
+            }
+          : m
+      )
+    );
+  };
+
+  const handleUndoChatEdit = async (
+    messageId: string,
+    editIndex: number,
+    file: string,
+    previousCode: string
+  ) => {
+    if (!currentProject) return;
+    setChatError(null);
+    try {
+      await writeTextFile(currentProject.id, file, previousCode);
+      if (activeFilePath === file) {
+        setEditorValue(previousCode);
+        setSavedValue(previousCode);
+      }
+      setChatMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.edits
+            ? {
+                ...m,
+                edits: m.edits.map((item, i) =>
+                  i === editIndex ? { ...item, status: "reverted" } : item
+                )
+              }
+            : m
+        )
+      );
+    } catch (err) {
+      setChatError(
+        err instanceof Error ? err.message : "Failed to undo AI edit."
+      );
     }
   };
 
@@ -853,8 +1183,8 @@ export default function App() {
           </button>
         </div>
       ) : (
-        <main className="workspace">
-          <aside className="sidebar">
+        <main className={`workspace ${resizingActive ? "is-resizing" : ""}`}>
+          <aside className="sidebar" style={{ width: sidebarWidth }}>
             <div className="sidebar-section">
               <div className="section-header">
                 <span>Project Files</span>
@@ -1048,38 +1378,79 @@ export default function App() {
             </div>
           </aside>
 
-          <section className="editor-pane">
-            <div className="pane-header">
-              <span>
-                {activeFilePath || "No file selected"}
-                {isDirty ? " (unsaved)" : ""}
-              </span>
-              <span>Ctrl+S to save · Ctrl+Enter to compile</span>
-            </div>
-            <div className="editor-container">
-              {loadingProject ? (
-                <div className="empty-state">
-                  <Loader2 size={24} className="spin" />
-                  <span>Loading project...</span>
-                </div>
-              ) : (
-                <CodeMirror
-                  ref={editorRef}
-                  value={editorValue}
-                  height="100%"
-                  theme={monochromeEditorTheme}
-                  extensions={[
-                    latexLanguage,
-                    monochromeHighlightStyle,
-                    EditorView.lineWrapping
-                  ]}
-                  onChange={(val) => setEditorValue(val)}
-                />
-              )}
-            </div>
-          </section>
+          <div
+            className="pane-resizer-x"
+            onPointerDown={startResizeSidebar}
+            onDoubleClick={() => setSidebarWidth(270)}
+            title="Drag to resize sidebar (double-click to reset)"
+            role="separator"
+            aria-orientation="vertical"
+          />
 
-          <section className="preview-pane">
+          <div ref={splitContainerRef} className="workspace-split">
+            <section
+              className="editor-pane"
+              style={{ width: `${editorPercent}%` }}
+            >
+              <div className="pane-header">
+                <span>
+                  {activeFilePath || "No file selected"}
+                  {isDirty ? " (unsaved)" : ""}
+                </span>
+                <span>Ctrl+S to save · Ctrl+Enter to compile</span>
+              </div>
+              <div className="editor-container">
+                {loadingProject ? (
+                  <div className="empty-state">
+                    <Loader2 size={24} className="spin" />
+                    <span>Loading project...</span>
+                  </div>
+                ) : (
+                  <CodeMirror
+                    ref={editorRef}
+                    value={editorValue}
+                    height="100%"
+                    theme={monochromeEditorTheme}
+                    extensions={[
+                      latexLanguage,
+                      monochromeHighlightStyle,
+                      EditorView.lineWrapping
+                    ]}
+                    onChange={(val) => setEditorValue(val)}
+                  />
+                )}
+              </div>
+              <EditorChatBox
+                activeFilePath={activeFilePath}
+                aiSettings={aiSettings}
+                messages={chatMessages}
+                sending={chatSending}
+                chatError={chatError}
+                chatHeight={chatHeight}
+                onStartResize={startResizeChat}
+                onResetHeight={() => setChatHeight(210)}
+                onSend={handleSendEditorChat}
+                onApproveEdit={handleApproveChatEdit}
+                onDismissEdit={handleDismissChatEdit}
+                onUndoEdit={handleUndoChatEdit}
+                onClearChat={() => {
+                  setChatMessages([]);
+                  setChatError(null);
+                }}
+                onOpenSettings={() => setShowAISettings(true)}
+              />
+            </section>
+
+            <div
+              className="pane-resizer-x"
+              onPointerDown={startResizeEditorPreview}
+              onDoubleClick={() => setEditorPercent(50)}
+              title="Drag to resize editor & preview (double-click to reset)"
+              role="separator"
+              aria-orientation="vertical"
+            />
+
+            <section className="preview-pane">
             <div className="pane-header">
               <span>PDF Preview</span>
               {compileResult && <span>{compileResult.summary}</span>}
@@ -1212,6 +1583,7 @@ export default function App() {
               </div>
             )}
           </section>
+          </div>
         </main>
       )}
 

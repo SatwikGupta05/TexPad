@@ -18,8 +18,10 @@ class Settings:
     max_image_size_bytes: int
     compile_timeout_seconds: int
     latexmk_bin: str
-    ai_cloud_timeout_seconds: float = 25.0
+    ai_cloud_timeout_seconds: float = 30.0
     ai_local_timeout_seconds: float = 15.0
+    ai_chat_cloud_timeout_seconds: float = 90.0
+    ai_chat_local_timeout_seconds: float = 45.0
     ai_rate_limit_requests: int = 20
     ai_rate_limit_window_seconds: int = 60
 
@@ -36,10 +38,16 @@ class Settings:
         )
         latexmk_bin = os.environ.get("PRISM_LATEXMK_BIN", "latexmk")
         ai_cloud_timeout_seconds = float(
-            os.environ.get("PRISM_AI_CLOUD_TIMEOUT", "25")
+            os.environ.get("PRISM_AI_CLOUD_TIMEOUT", "30")
         )
         ai_local_timeout_seconds = float(
             os.environ.get("PRISM_AI_LOCAL_TIMEOUT", "15")
+        )
+        ai_chat_cloud_timeout_seconds = float(
+            os.environ.get("PRISM_AI_CHAT_CLOUD_TIMEOUT", "90")
+        )
+        ai_chat_local_timeout_seconds = float(
+            os.environ.get("PRISM_AI_CHAT_LOCAL_TIMEOUT", "45")
         )
         ai_rate_limit_requests = int(
             os.environ.get("PRISM_AI_RATE_LIMIT_REQUESTS", "20")
@@ -56,6 +64,8 @@ class Settings:
             latexmk_bin=latexmk_bin,
             ai_cloud_timeout_seconds=ai_cloud_timeout_seconds,
             ai_local_timeout_seconds=ai_local_timeout_seconds,
+            ai_chat_cloud_timeout_seconds=ai_chat_cloud_timeout_seconds,
+            ai_chat_local_timeout_seconds=ai_chat_local_timeout_seconds,
             ai_rate_limit_requests=ai_rate_limit_requests,
             ai_rate_limit_window_seconds=ai_rate_limit_window_seconds,
         )

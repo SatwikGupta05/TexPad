@@ -43,6 +43,20 @@ class TrimmedErrorContext:
     was_trimmed: bool
 
 
+@dataclass(frozen=True)
+class TrimmedEditContext:
+    file_path: str
+    file_content: str
+    project_files_summary: str
+    user_instruction: str
+    chat_history_text: str
+    include_system_prompt: bool
+    estimated_input_tokens: int
+    context_limit_tokens: int
+    reserved_output_tokens: int
+    was_trimmed: bool
+
+
 def estimate_tokens(text: str) -> int:
     """Rough conservative token estimate (~3.5 chars per token for LaTeX/code)."""
     if not text:
@@ -150,4 +164,75 @@ def build_trimmed_error_context(
         context_limit_tokens=safe_limit,
         reserved_output_tokens=reserved_output,
         was_trimmed=err_was_trimmed or sec_was_trimmed,
+    )
+
+
+def build_trimmed_edit_context(
+    file_path: str,
+    source: str,
+    project_paths: list[str],
+    user_instruction: str,
+    history: list[tuple[str, str]],
+    context_limit_tokens: int,
+    include_system_prompt: bool | None = None,
+) -> TrimmedEditContext:
+    """Fit the current LaTeX file, project file list, and chat instruction within token budget."""
+    safe_limit = max(512, context_limit_tokens)
+    send_sys = (len(history) == 0) if include_system_prompt is None else include_system_prompt
+    reserved_output = min(4096, max(256, safe_limit // 3))
+    instruction_overhead = 260 if send_sys else 45
+    available = max(120, safe_limit - reserved_output - instruction_overhead)
+
+    instr_budget = max(40, min(300, available // 3))
+    trimmed_instr, instr_trimmed = _truncate_to_token_budget(
+        user_instruction.strip(), instr_budget
+    )
+
+    files_summary_raw = ", ".join(project_paths[:40]) if project_paths else file_path
+    files_budget = min(120, max(25, available // 8))
+    files_summary, files_trimmed = _truncate_to_token_budget(
+        files_summary_raw, files_budget
+    )
+
+    # Keep the most recent turns that fit a small history budget
+    history_budget = min(300, max(0, available // 6))
+    history_lines: list[str] = []
+    used_hist_tokens = 0
+    for role, msg in reversed(history[-6:]):
+        line = f"{role}: {msg.strip()}"
+        t = estimate_tokens(line)
+        if used_hist_tokens + t > history_budget:
+            break
+        history_lines.append(line)
+        used_hist_tokens += t
+    history_lines.reverse()
+    chat_history_text = "\n".join(history_lines)
+
+    code_budget = max(
+        60,
+        available
+        - estimate_tokens(trimmed_instr)
+        - estimate_tokens(files_summary)
+        - used_hist_tokens,
+    )
+    trimmed_source, code_trimmed = _truncate_to_token_budget(source, code_budget)
+
+    est_tokens = (
+        instruction_overhead
+        + estimate_tokens(trimmed_instr)
+        + estimate_tokens(files_summary)
+        + used_hist_tokens
+        + estimate_tokens(trimmed_source)
+    )
+    return TrimmedEditContext(
+        file_path=file_path,
+        file_content=trimmed_source,
+        project_files_summary=files_summary,
+        user_instruction=trimmed_instr,
+        chat_history_text=chat_history_text,
+        include_system_prompt=send_sys,
+        estimated_input_tokens=est_tokens,
+        context_limit_tokens=safe_limit,
+        reserved_output_tokens=reserved_output,
+        was_trimmed=instr_trimmed or files_trimmed or code_trimmed,
     )

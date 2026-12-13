@@ -119,3 +119,34 @@ export interface AITestKeyResponse {
   message: string;
   provider: string;
 }
+
+export interface AIChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AIChatPayload {
+  file: string;
+  instruction: string;
+  history: AIChatTurn[];
+}
+
+export interface AIProposedEdit {
+  location: string;
+  target: string;
+  replacement: string;
+}
+
+export interface AIChatResponse {
+  reply: string;
+  file: string;
+  edits: AIProposedEdit[];
+  system_prompt_sent: boolean;
+  provider: string;
+  model: string;
+  mode: AIMode;
+  usage_count: number;
+  estimated_input_tokens: number;
+  context_limit_tokens: number;
+  was_trimmed: boolean;
+}

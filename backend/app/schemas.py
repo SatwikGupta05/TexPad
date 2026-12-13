@@ -136,3 +136,34 @@ class AITestKeyResponse(BaseModel):
     ok: bool
     message: str
     provider: str
+
+
+class AIChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class AIChatRequest(BaseModel):
+    file: str = Field(..., min_length=1, max_length=255)
+    instruction: str = Field(..., min_length=1, max_length=4000)
+    history: list[AIChatTurn] = Field(default_factory=list)
+
+
+class AIProposedEditSchema(BaseModel):
+    location: str
+    target: str
+    replacement: str
+
+
+class AIChatResponse(BaseModel):
+    reply: str
+    file: str
+    edits: list[AIProposedEditSchema] = Field(default_factory=list)
+    system_prompt_sent: bool = False
+    provider: str
+    model: str
+    mode: Literal["cloud", "local"]
+    usage_count: int
+    estimated_input_tokens: int
+    context_limit_tokens: int
+    was_trimmed: bool

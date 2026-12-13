@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-from .context import TrimmedErrorContext
+from .context import TrimmedEditContext, TrimmedErrorContext
 
 
 class AIProviderError(Exception):
@@ -50,6 +50,21 @@ class KeyVerificationResult:
     message: str
 
 
+@dataclass(frozen=True)
+class ProposedEdit:
+    location: str
+    target: str
+    replacement: str
+
+
+@dataclass(frozen=True)
+class AIEditResult:
+    reply: str
+    edits: list[ProposedEdit]
+    provider: str
+    model: str
+
+
 class AIProviderAdapter(ABC):
     """Common interface implemented by each cloud and local AI provider."""
 
@@ -64,6 +79,16 @@ class AIProviderAdapter(ABC):
         timeout_seconds: float,
     ) -> AIExplanationResult:
         """Explain a LaTeX compile error and return a suggested fix."""
+
+    @abstractmethod
+    async def chat_edit_latex(
+        self,
+        context: TrimmedEditContext,
+        model: str,
+        api_key_or_token: str,
+        timeout_seconds: float,
+    ) -> AIEditResult:
+        """Read LaTeX code and either answer a question or return updated LaTeX code."""
 
     async def verify_key(
         self,

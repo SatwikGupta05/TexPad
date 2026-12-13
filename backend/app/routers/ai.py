@@ -6,8 +6,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
-from ..ai.base import AIProviderError
-from ..ai.context import build_trimmed_error_context, get_cloud_model_limit
+from ..ai.base import AIProviderAdapter, AIProviderError
+from ..ai.context import (
+    build_trimmed_edit_context,
+    build_trimmed_error_context,
+    get_cloud_model_limit,
+)
 from ..ai.crypto import SecretStore
 from ..ai.providers import (
     DEFAULT_TOKENROUTER_BASE_URL,
@@ -20,6 +24,9 @@ from ..ai.validation import TunnelURLValidationError, validate_tunnel_url
 from ..config import Settings
 from ..database import get_connection, utc_now_iso
 from ..schemas import (
+    AIChatRequest,
+    AIChatResponse,
+    AIProposedEditSchema,
     AISettingsResponse,
     AISettingsUpdateRequest,
     AITestKeyRequest,
@@ -250,6 +257,94 @@ async def test_cloud_api_key(
     )
 
 
+def _resolve_execution_target(
+    ai_row,
+    secrets: SecretStore,
+    settings: Settings,
+    for_chat_edit: bool = False,
+) -> tuple[str, AIProviderAdapter, str, str, int, float]:
+    """Return (mode, adapter, model, secret, context_limit, timeout_seconds)."""
+    mode = ai_row["mode"]
+    if mode == "local":
+        tunnel_url = (ai_row["local_url"] or "").strip()
+        if not tunnel_url:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Configure your Local model tunnel URL in AI Settings first.",
+            )
+        try:
+            tunnel_url = validate_tunnel_url(tunnel_url)
+        except TunnelURLValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+            )
+        local_model = (ai_row["local_model"] or "").strip()
+        if not local_model:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Enter a local model name in AI Settings first.",
+            )
+        token_plain = (
+            secrets.decrypt(ai_row["encrypted_local_token"])
+            if ai_row["encrypted_local_token"]
+            else ""
+        )
+        timeout_s = (
+            settings.ai_chat_local_timeout_seconds
+            if for_chat_edit
+            else settings.ai_local_timeout_seconds
+        )
+        return (
+            "local",
+            LocalTunnelAdapter(tunnel_url),
+            local_model,
+            token_plain,
+            int(ai_row["local_context_tokens"]),
+            timeout_s,
+        )
+
+    if not ai_row["encrypted_cloud_key"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Add an API key in AI Settings to use the AI assistant.",
+        )
+    cloud_key = secrets.decrypt(ai_row["encrypted_cloud_key"])
+    cloud_provider = ai_row["cloud_provider"]
+    cloud_model = ai_row["cloud_model"]
+    cloud_base_url = ai_row["cloud_base_url"] or ""
+    timeout_s = (
+        settings.ai_chat_cloud_timeout_seconds
+        if for_chat_edit
+        else settings.ai_cloud_timeout_seconds
+    )
+    return (
+        "cloud",
+        get_cloud_adapter(cloud_provider, base_url=cloud_base_url),
+        cloud_model,
+        cloud_key,
+        get_cloud_model_limit(cloud_model),
+        timeout_s,
+    )
+
+
+def _increment_usage_count(db_path, user_id: str) -> int:
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            UPDATE ai_settings
+            SET usage_count = usage_count + 1, updated_at = ?
+            WHERE user_id = ?
+            """,
+            (now, user_id),
+        )
+        return int(
+            conn.execute(
+                "SELECT usage_count FROM ai_settings WHERE user_id = ?", (user_id,)
+            ).fetchone()["usage_count"]
+        )
+
+
 @router.post("/projects/{project_id}/ai/explain-error", response_model=ExplainErrorResponse)
 async def explain_compile_error(
     project_id: str,
@@ -295,95 +390,27 @@ async def explain_compile_error(
         except FileNotFoundError:
             source_text = ""
 
-    mode = ai_row["mode"]
-    if mode == "local":
-        tunnel_url = (ai_row["local_url"] or "").strip()
-        if not tunnel_url:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Configure your Local model tunnel URL in AI Settings first.",
-            )
-        try:
-            tunnel_url = validate_tunnel_url(tunnel_url)
-        except TunnelURLValidationError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-            )
-
-        local_model = (ai_row["local_model"] or "").strip()
-        if not local_model:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Enter a local model name in AI Settings first.",
-            )
-
-        token_plain = (
-            secrets.decrypt(ai_row["encrypted_local_token"])
-            if ai_row["encrypted_local_token"]
-            else ""
+    mode, adapter, model_name, secret_val, context_limit, timeout_s = (
+        _resolve_execution_target(ai_row, secrets, settings)
+    )
+    trimmed = build_trimmed_error_context(
+        source=source_text,
+        file_name=norm_path,
+        error_line=payload.line,
+        error_message=payload.message,
+        context_limit_tokens=context_limit,
+    )
+    try:
+        result = await adapter.explain_compile_error(
+            context=trimmed,
+            model=model_name,
+            api_key_or_token=secret_val,
+            timeout_seconds=timeout_s,
         )
-        # Read per-user context size dynamically on every request
-        context_limit = int(ai_row["local_context_tokens"])
-        trimmed = build_trimmed_error_context(
-            source=source_text,
-            file_name=norm_path,
-            error_line=payload.line,
-            error_message=payload.message,
-            context_limit_tokens=context_limit,
-        )
-        adapter = LocalTunnelAdapter(tunnel_url)
-        try:
-            result = await adapter.explain_compile_error(
-                context=trimmed,
-                model=local_model,
-                api_key_or_token=token_plain,
-                timeout_seconds=settings.ai_local_timeout_seconds,
-            )
-        except AIProviderError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=str(exc))
-    else:
-        if not ai_row["encrypted_cloud_key"]:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Add an API key in AI Settings to explain compile errors.",
-            )
-        cloud_key = secrets.decrypt(ai_row["encrypted_cloud_key"])
-        cloud_provider = ai_row["cloud_provider"]
-        cloud_model = ai_row["cloud_model"]
-        cloud_base_url = ai_row["cloud_base_url"] or ""
-        context_limit = get_cloud_model_limit(cloud_model)
-        trimmed = build_trimmed_error_context(
-            source=source_text,
-            file_name=norm_path,
-            error_line=payload.line,
-            error_message=payload.message,
-            context_limit_tokens=context_limit,
-        )
-        adapter = get_cloud_adapter(cloud_provider, base_url=cloud_base_url)
-        try:
-            result = await adapter.explain_compile_error(
-                context=trimmed,
-                model=cloud_model,
-                api_key_or_token=cloud_key,
-                timeout_seconds=settings.ai_cloud_timeout_seconds,
-            )
-        except AIProviderError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    except AIProviderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
-    now = utc_now_iso()
-    with get_connection(settings.db_path) as conn:
-        conn.execute(
-            """
-            UPDATE ai_settings
-            SET usage_count = usage_count + 1, updated_at = ?
-            WHERE user_id = ?
-            """,
-            (now, user_id),
-        )
-        new_count = conn.execute(
-            "SELECT usage_count FROM ai_settings WHERE user_id = ?", (user_id,)
-        ).fetchone()["usage_count"]
-
+    new_count = _increment_usage_count(settings.db_path, user_id)
     return ExplainErrorResponse(
         explanation=result.explanation,
         suggested_fix=result.suggested_fix,
@@ -394,5 +421,107 @@ async def explain_compile_error(
         estimated_input_tokens=trimmed.estimated_input_tokens,
         context_limit_tokens=trimmed.context_limit_tokens,
         reserved_output_tokens=trimmed.reserved_output_tokens,
+        was_trimmed=trimmed.was_trimmed,
+    )
+
+
+@router.post("/projects/{project_id}/ai/chat", response_model=AIChatResponse)
+async def chat_with_latex(
+    project_id: str,
+    payload: AIChatRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+    storage: Annotated[LocalObjectStorage, Depends(get_storage)],
+    secrets: Annotated[SecretStore, Depends(get_secrets)],
+    rate_limiter: Annotated[PerUserRateLimiter, Depends(get_rate_limiter)],
+    x_user_id: Annotated[str | None, Header()] = None,
+) -> AIChatResponse:
+    user_id = _resolve_user_id(x_user_id)
+    if not rate_limiter.check_and_record(user_id):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded. Please wait before sending another AI request.",
+        )
+
+    try:
+        norm_path = storage.normalize_relative_path(payload.file)
+    except InvalidStoragePathError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    with get_connection(settings.db_path) as conn:
+        proj = conn.execute(
+            "SELECT id FROM projects WHERE id = ?", (project_id,)
+        ).fetchone()
+        if proj is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Project not found."
+            )
+        file_row = conn.execute(
+            "SELECT id, kind FROM project_files WHERE project_id = ? AND path = ?",
+            (project_id, norm_path),
+        ).fetchone()
+        if file_row is None or file_row["kind"] != "text":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Target file must be an existing text file in the project.",
+            )
+        all_paths = [
+            r["path"]
+            for r in conn.execute(
+                "SELECT path FROM project_files WHERE project_id = ? ORDER BY path ASC",
+                (project_id,),
+            ).fetchall()
+        ]
+        ai_row = _ensure_ai_settings_row(conn, user_id)
+
+    try:
+        source_text = storage.get_bytes(project_id, norm_path).decode(
+            "utf-8", errors="replace"
+        )
+    except FileNotFoundError:
+        source_text = ""
+
+    mode, adapter, model_name, secret_val, context_limit, timeout_s = (
+        _resolve_execution_target(ai_row, secrets, settings, for_chat_edit=True)
+    )
+    include_system_prompt = len(payload.history) == 0
+    trimmed = build_trimmed_edit_context(
+        file_path=norm_path,
+        source=source_text,
+        project_paths=all_paths,
+        user_instruction=payload.instruction,
+        history=[(t.role, t.content) for t in payload.history],
+        context_limit_tokens=context_limit,
+        include_system_prompt=include_system_prompt,
+    )
+    try:
+        result = await adapter.chat_edit_latex(
+            context=trimmed,
+            model=model_name,
+            api_key_or_token=secret_val,
+            timeout_seconds=timeout_s,
+        )
+    except AIProviderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+    # Do not modify the user's document automatically; return proposed edits for explicit approval.
+    new_count = _increment_usage_count(settings.db_path, user_id)
+    return AIChatResponse(
+        reply=result.reply,
+        file=norm_path,
+        edits=[
+            AIProposedEditSchema(
+                location=e.location,
+                target=e.target,
+                replacement=e.replacement,
+            )
+            for e in result.edits
+        ],
+        system_prompt_sent=include_system_prompt,
+        provider=result.provider,
+        model=result.model,
+        mode=mode,
+        usage_count=new_count,
+        estimated_input_tokens=trimmed.estimated_input_tokens,
+        context_limit_tokens=trimmed.context_limit_tokens,
         was_trimmed=trimmed.was_trimmed,
     )

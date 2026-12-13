@@ -479,3 +479,159 @@ def test_cloud_test_key_endpoint(ai_client: tuple[TestClient, Settings]) -> None
     assert saved_test.status_code == 200
     assert saved_test.json()["ok"] is True
     assert mock_get.call_args.args[0] == "https://api.tokenrouter.io/v1/models"
+
+
+def test_ai_chat_sends_system_prompt_once_and_returns_proposed_edits(
+    ai_client: tuple[TestClient, Settings],
+) -> None:
+    client, _ = ai_client
+    pid = client.post("/api/projects", json={"name": "Chat Edit Paper"}).json()["id"]
+
+    client.put(
+        "/api/ai/settings",
+        json={
+            "mode": "cloud",
+            "cloud_provider": "openai",
+            "cloud_model": "gpt-4o-mini",
+            "cloud_api_key": "sk-chat-123",
+            "local_context_tokens": 4096,
+        },
+    )
+
+    original_tex = client.get(
+        f"/api/projects/{pid}/files/content", params={"path": "main.tex"}
+    ).json()["content"]
+
+    edit_resp = MagicMock(
+        status_code=200,
+        json=lambda: {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "reply": "Replaced the author placeholder; rest left unchanged.",
+                                "edits": [
+                                    {
+                                        "location": "Title block (line 8)",
+                                        "target": "\\author{Author Name}",
+                                        "replacement": "\\author{Jane Doe}",
+                                    }
+                                ],
+                            }
+                        )
+                    }
+                }
+            ]
+        },
+    )
+
+    with patch(
+        "app.ai.providers.httpx.AsyncClient.post",
+        new_callable=AsyncMock,
+        return_value=edit_resp,
+    ) as mock_post:
+        turn1 = client.post(
+            f"/api/projects/{pid}/ai/chat",
+            json={
+                "file": "main.tex",
+                "instruction": "Set author to Jane Doe",
+                "history": [],
+            },
+        )
+
+    assert turn1.status_code == 200
+    body1 = turn1.json()
+    assert body1["system_prompt_sent"] is True
+    assert len(body1["edits"]) == 1
+    assert body1["edits"][0]["location"] == "Title block (line 8)"
+    assert body1["edits"][0]["target"] == "\\author{Author Name}"
+    assert body1["edits"][0]["replacement"] == "\\author{Jane Doe}"
+
+    # Verify Turn 1 sent the exact system prompt
+    turn1_messages = mock_post.call_args.kwargs["json"]["messages"]
+    assert turn1_messages[0]["role"] == "system"
+    assert "You are a writing assistant inside a LaTeX editor." in turn1_messages[0]["content"]
+    assert "\\documentclass[11pt]{article}" in turn1_messages[1]["content"]
+
+    # File on disk MUST remain untouched until user approves
+    assert (
+        client.get(
+            f"/api/projects/{pid}/files/content", params={"path": "main.tex"}
+        ).json()["content"]
+        == original_tex
+    )
+
+    # Turn 2 in the same session omits the system prompt to save tokens
+    qa_resp = MagicMock(
+        status_code=200,
+        json=lambda: {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "reply": "It uses the article document class.",
+                                "edits": [],
+                            }
+                        )
+                    }
+                }
+            ]
+        },
+    )
+    with patch(
+        "app.ai.providers.httpx.AsyncClient.post",
+        new_callable=AsyncMock,
+        return_value=qa_resp,
+    ) as mock_post_2:
+        turn2 = client.post(
+            f"/api/projects/{pid}/ai/chat",
+            json={
+                "file": "main.tex",
+                "instruction": "What document class does this use?",
+                "history": [{"role": "user", "content": "Set author to Jane Doe"}],
+            },
+        )
+    assert turn2.status_code == 200
+    assert turn2.json()["system_prompt_sent"] is False
+    assert turn2.json()["edits"] == []
+    turn2_messages = mock_post_2.call_args.kwargs["json"]["messages"]
+    assert all(m["role"] != "system" for m in turn2_messages)
+
+
+def test_parse_edit_output_xml_tags_and_broken_json() -> None:
+    from app.ai.providers import _parse_edit_output
+
+    xml_raw = (
+        '<reply>\nAdded a paragraph with \\cite{uav2025}.\n</reply>\n'
+        '<edit location="Introduction">\n'
+        '<target>Old line.</target>\n'
+        '<replacement>Old line.\n\nNew \\textbf{UAV} paragraph.</replacement>\n'
+        '</edit>'
+    )
+    res1 = _parse_edit_output(xml_raw, "openai", "gpt-4o-mini")
+    assert res1.reply == "Added a paragraph with \\cite{uav2025}."
+    assert len(res1.edits) == 1
+    assert res1.edits[0].location == "Introduction"
+    assert "\\textbf{UAV}" in res1.edits[0].replacement
+
+    # Truncated JSON missing outer closing brace still recovers reply & edit
+    truncated_json = (
+        '```json\n{\n'
+        '  "reply": "Added UAV paragraph.",\n'
+        '  "edits": [\n'
+        '    {"location": "Intro", "target": "A", "replacement": "A\\n\\nB"}\n'
+        '  ]\n'
+    )
+    res2 = _parse_edit_output(truncated_json, "tokenrouter", "openai/gpt-5-mini")
+    assert res2.reply == "Added UAV paragraph."
+    assert len(res2.edits) == 1
+    assert res2.edits[0].replacement == "A\n\nB"
+
+    # Markdown code block fallback also creates an approval-gated edit
+    md_raw = "Here is a paragraph on solar panels:\n```latex\n\\section{Solar}\nSolar text.\n```"
+    res3 = _parse_edit_output(md_raw, "local", "llama3.1:8b")
+    assert len(res3.edits) == 1
+    assert res3.edits[0].target == "__APPEND_BEFORE_END__"
+    assert "\\section{Solar}" in res3.edits[0].replacement
