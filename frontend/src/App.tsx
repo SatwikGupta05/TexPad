@@ -52,6 +52,7 @@ import {
   monochromeEditorTheme,
   monochromeHighlightStyle
 } from "./latexLanguage";
+import { parseLatexOutline } from "./latexOutline";
 import LocalModelGuidePage from "./LocalModelGuidePage";
 import PdfPreview, { type PdfClickPayload } from "./PdfPreview";
 import type {
@@ -200,6 +201,7 @@ export default function App() {
     return Number.isFinite(saved) && saved >= 130 && saved <= 520 ? saved : 210;
   });
   const [resizingActive, setResizingActive] = useState<boolean>(false);
+  const [cursorLine, setCursorLine] = useState<number>(1);
 
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<ReactCodeMirrorRef>(null);
@@ -219,6 +221,23 @@ export default function App() {
       ),
     [currentProject]
   );
+
+  const outlineSections = useMemo(
+    () => parseLatexOutline(editorValue),
+    [editorValue]
+  );
+
+  const activeSectionId = useMemo(() => {
+    let currentId: string | null = null;
+    for (const sec of outlineSections) {
+      if (sec.line <= cursorLine) {
+        currentId = sec.id;
+      } else {
+        break;
+      }
+    }
+    return currentId;
+  }, [outlineSections, cursorLine]);
 
   const navigateTo = useCallback((path: string) => {
     if (!isLocalGuidePath(window.location.pathname) && isLocalGuidePath(path)) {
@@ -1305,6 +1324,37 @@ export default function App() {
 
             <div className="sidebar-section">
               <div className="section-header">
+                <span>Sections ({outlineSections.length})</span>
+              </div>
+              {outlineSections.length === 0 ? (
+                <p style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>
+                  Add <code>\section&#123;...&#125;</code> headings to navigate
+                  your document here.
+                </p>
+              ) : (
+                <div className="outline-list">
+                  {outlineSections.map((sec) => (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      className={`outline-item level-${sec.level} ${
+                        sec.id === activeSectionId ? "active" : ""
+                      }`}
+                      onClick={() =>
+                        void jumpToLine(activeFilePath, sec.line, sec.title)
+                      }
+                      title={`Jump to line ${sec.line}: ${sec.title}`}
+                    >
+                      <span className="outline-title">{sec.title}</span>
+                      <span className="outline-line">L{sec.line}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="sidebar-section">
+              <div className="section-header">
                 <span>figures/ ({figureFiles.length})</span>
                 <button
                   type="button"
@@ -1475,6 +1525,7 @@ export default function App() {
                       monochromeHighlightStyle,
                       EditorView.lineWrapping
                     ]}
+                    onStatistics={(stats) => setCursorLine(stats.line.number)}
                     onChange={(val) => setEditorValue(val)}
                   />
                 )}

@@ -1501,6 +1501,63 @@ select {
   white-space: nowrap;
 }
 
+.outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.outline-item {
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.outline-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.outline-item.active {
+  background: var(--bg-elevated);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.outline-item.level-1 {
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+.outline-item.level-2 {
+  padding-left: 28px;
+  font-size: 11.5px;
+}
+
+.outline-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outline-line {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
 .figure-card {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
