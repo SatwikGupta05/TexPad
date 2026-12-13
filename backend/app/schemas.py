@@ -66,3 +66,8 @@ class CompileResponse(BaseModel):
 class ImageUploadResponse(BaseModel):
     file: ProjectFileMeta
     figure_snippet: str
+
+
+class ImageRenameRequest(BaseModel):
+    path: str = Field(..., min_length=1, max_length=255)
+    new_name: str = Field(..., min_length=1, max_length=120)

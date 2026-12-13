@@ -1519,6 +1519,17 @@ select {
   gap: 6px;
 }
 
+.figure-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.figure-rename-form .text-input {
+  padding: 4px 7px;
+  font-size: 12px;
+}
+
 .editor-pane {
   display: flex;
   flex-direction: column;

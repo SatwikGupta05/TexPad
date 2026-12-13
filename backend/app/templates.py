@@ -10,6 +10,7 @@ def default_main_tex(project_name: str) -> str:
 \\usepackage[utf8]{{inputenc}}
 \\usepackage[T1]{{fontenc}}
 \\usepackage{{graphicx}}
+\\graphicspath{{{{figures/}}}}
 \\usepackage{{amsmath, amssymb}}
 \\usepackage{{hyperref}}
 

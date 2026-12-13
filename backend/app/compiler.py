@@ -165,6 +165,16 @@ def compile_project(
         work_dir = Path(tmp_dir_str)
         storage.copy_project_files_to_dir(project_id, work_dir, project_file_paths)
 
+        # Also make uploaded figures/<name> reachable by bare filename in the disposable
+        # compile directory so pasted LaTeX using \includegraphics{name.png} works too.
+        figures_dir = work_dir / "figures"
+        if figures_dir.is_dir():
+            for fig_file in figures_dir.iterdir():
+                if fig_file.is_file():
+                    root_alias = work_dir / fig_file.name
+                    if not root_alias.exists():
+                        shutil.copy2(fig_file, root_alias)
+
         main_path = work_dir / main_file
         if not main_path.is_file():
             duration_ms = int((time.monotonic() - start) * 1000)

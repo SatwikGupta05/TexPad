@@ -108,6 +108,41 @@ export async function uploadImage(
   );
 }
 
+export async function renameImage(
+  projectId: string,
+  path: string,
+  newName: string
+): Promise<ProjectFileMeta> {
+  return requestJson<ProjectFileMeta>(
+    `/api/projects/${encodeURIComponent(projectId)}/images`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, new_name: newName })
+    }
+  );
+}
+
+export async function deleteImage(
+  projectId: string,
+  path: string
+): Promise<void> {
+  const response = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/images?path=${encodeURIComponent(path)}`,
+    { method: "DELETE" }
+  );
+  if (!response.ok) {
+    let message = `Failed to delete image (${response.status})`;
+    try {
+      const payload = (await response.json()) as { detail?: string };
+      if (payload.detail) message = payload.detail;
+    } catch {
+      // Ignore
+    }
+    throw new Error(message);
+  }
+}
+
 export async function compileProject(projectId: string): Promise<CompileResponse> {
   return requestJson<CompileResponse>(
     `/api/projects/${encodeURIComponent(projectId)}/compile`,

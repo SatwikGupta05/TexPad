@@ -85,6 +85,19 @@ class LocalObjectStorage:
         if target.is_file():
             target.unlink()
 
+    def rename_object(
+        self, project_id: str, old_relative_path: str, new_relative_path: str
+    ) -> None:
+        """Move an object inside the same project's storage."""
+        src = self.resolve_object_path(project_id, old_relative_path)
+        if not src.is_file():
+            raise FileNotFoundError(old_relative_path)
+        dst = self.resolve_object_path(project_id, new_relative_path)
+        if dst == src:
+            return
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dst))
+
     def delete_project(self, project_id: str) -> None:
         """Remove all stored objects for a project."""
         proj_root = self.project_dir(project_id)

@@ -56,6 +56,29 @@ def sanitize_figure_filename(original_name: str, canonical_ext: str) -> str:
     return f"{cleaned}{ext.lower()}"
 
 
+def build_renamed_figure_path(current_path: str, new_name: str) -> str:
+    """Sanitize a new figure name while preserving the file's original format extension."""
+    current_ext = PurePosixPath(current_path).suffix.lower()
+    if not current_ext:
+        raise ImageValidationError("Current figure has no file extension.")
+
+    leaf = new_name.replace("\\", "/").split("/")[-1].strip()
+    if not leaf:
+        raise ImageValidationError("New image name cannot be blank.")
+
+    # Only strip the suffix if the user typed an accepted image/PDF extension;
+    # otherwise preserve dots inside the stem (e.g. "fig.1.2" -> "fig_1_2.png").
+    candidate_suffix = PurePosixPath(leaf).suffix.lower()
+    known_exts = {".png", ".jpg", ".jpeg", ".pdf"}
+    stem_input = PurePosixPath(leaf).stem if candidate_suffix in known_exts else leaf
+    cleaned = _SANITIZE_RE.sub("_", stem_input)
+    cleaned = _MULTI_UNDERSCORE_RE.sub("_", cleaned).strip("_-")
+    if not cleaned:
+        raise ImageValidationError("New image name must contain letters or digits.")
+    cleaned = cleaned[:80]
+    return f"figures/{cleaned}{current_ext}"
+
+
 def build_figure_snippet(relative_path: str) -> str:
     """Return a ready-to-insert LaTeX figure block for the given project path."""
     stem = PurePosixPath(relative_path).stem

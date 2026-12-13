@@ -128,12 +128,49 @@ def test_image_upload_sanitising_validation_and_deletion(client: TestClient) -> 
     assert raw_resp.status_code == 200
     assert raw_resp.content == PNG_BYTES
 
+    # Rename image (with spaces/special chars -> sanitized, preserving .png)
+    ren_resp = client.patch(
+        f"/api/projects/{pid}/images",
+        json={"path": "figures/My_Plot_v2.png", "new_name": "Chart Final (1)"},
+    )
+    assert ren_resp.status_code == 200
+    assert ren_resp.json()["path"] == "figures/Chart_Final_1.png"
+
+    # Old path is gone, new path serves the bytes
+    assert (
+        client.get(
+            f"/api/projects/{pid}/files/raw",
+            params={"path": "figures/My_Plot_v2.png"},
+        ).status_code
+        == 404
+    )
+    renamed_raw = client.get(
+        f"/api/projects/{pid}/files/raw",
+        params={"path": "figures/Chart_Final_1.png"},
+    )
+    assert renamed_raw.status_code == 200
+    assert renamed_raw.content == PNG_BYTES
+
+    # Upload a second PNG and verify renaming to an existing figure path fails with 409
+    assert (
+        client.post(
+            f"/api/projects/{pid}/images",
+            files={"file": ("second.png", PNG_BYTES, "image/png")},
+        ).status_code
+        == 201
+    )
+    conflict_resp = client.patch(
+        f"/api/projects/{pid}/images",
+        json={"path": "figures/second.png", "new_name": "Chart_Final_1"},
+    )
+    assert conflict_resp.status_code == 409
+
     # Delete image
     del_resp = client.delete(
-        f"/api/projects/{pid}/images", params={"path": "figures/My_Plot_v2.png"}
+        f"/api/projects/{pid}/images", params={"path": "figures/Chart_Final_1.png"}
     )
     assert del_resp.status_code == 204
-    assert len(client.get(f"/api/projects/{pid}/images").json()) == 2
+    assert len(client.get(f"/api/projects/{pid}/images").json()) == 3
 
 
 def test_compile_endpoint_and_pdf_serving(client: TestClient) -> None:

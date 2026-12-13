@@ -12,11 +12,17 @@ from fastapi.responses import Response
 from ..compiler import compile_project
 from ..config import Settings
 from ..database import get_connection, utc_now_iso
-from ..images import ImageValidationError, build_figure_snippet, validate_image_upload
+from ..images import (
+    ImageValidationError,
+    build_figure_snippet,
+    build_renamed_figure_path,
+    validate_image_upload,
+)
 from ..schemas import (
     CompileResponse,
     FileContentResponse,
     FileWriteRequest,
+    ImageRenameRequest,
     ImageUploadResponse,
     ProjectCreate,
     ProjectDetail,
@@ -438,6 +444,77 @@ async def upload_image(
         file=_row_to_file_meta(inserted),
         figure_snippet=build_figure_snippet(validated.relative_path),
     )
+
+
+@router.patch("/{project_id}/images", response_model=ProjectFileMeta)
+def rename_image(
+    project_id: str,
+    payload: ImageRenameRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+    storage: Annotated[LocalObjectStorage, Depends(get_storage)],
+) -> ProjectFileMeta:
+    try:
+        old_path = storage.normalize_relative_path(payload.path)
+    except InvalidStoragePathError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    if not old_path.startswith("figures/"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Image path must be under figures/.",
+        )
+
+    try:
+        new_path = build_renamed_figure_path(old_path, payload.new_name)
+    except ImageValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    now = utc_now_iso()
+    with get_connection(settings.db_path) as conn:
+        _require_project(conn, project_id)
+        existing = conn.execute(
+            "SELECT * FROM project_files WHERE project_id = ? AND path = ?",
+            (project_id, old_path),
+        ).fetchone()
+        if existing is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Image not found."
+            )
+
+        if new_path == old_path:
+            return _row_to_file_meta(existing)
+
+        conflict = conn.execute(
+            "SELECT id FROM project_files WHERE project_id = ? AND path = ?",
+            (project_id, new_path),
+        ).fetchone()
+        if conflict is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"A figure named '{new_path}' already exists.",
+            )
+
+        try:
+            storage.rename_object(project_id, old_path, new_path)
+        except FileNotFoundError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Image missing in storage.",
+            )
+
+        conn.execute(
+            "UPDATE project_files SET path = ?, updated_at = ? WHERE id = ?",
+            (new_path, now, existing["id"]),
+        )
+        conn.execute(
+            "UPDATE projects SET updated_at = ? WHERE id = ?",
+            (now, project_id),
+        )
+        updated = conn.execute(
+            "SELECT * FROM project_files WHERE id = ?", (existing["id"],)
+        ).fetchone()
+
+    return _row_to_file_meta(updated)
 
 
 @router.delete("/{project_id}/images", status_code=status.HTTP_204_NO_CONTENT)

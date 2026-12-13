@@ -55,6 +55,7 @@ def test_parse_tectonic_stderr_errors() -> None:
 def test_compile_copies_only_current_project_files(tmp_path: Path) -> None:
     storage = LocalObjectStorage(tmp_path / "storage")
     storage.put_bytes("proj_a", "main.tex", b"\\documentclass{article}\\begin{document}A\\end{document}")
+    storage.put_bytes("proj_a", "figures/plot.png", b"\x89PNG\r\n\x1a\n")
     storage.put_bytes("proj_b", "secret.tex", b"TOP_SECRET_OTHER_PROJECT")
 
     observed_files: list[str] = []
@@ -62,9 +63,11 @@ def test_compile_copies_only_current_project_files(tmp_path: Path) -> None:
     def fake_run(cmd, cwd, capture_output, text, encoding, errors, timeout):
         work_dir = Path(cwd)
         observed_files.extend(
-            p.relative_to(work_dir).as_posix()
-            for p in work_dir.rglob("*")
-            if p.is_file()
+            sorted(
+                p.relative_to(work_dir).as_posix()
+                for p in work_dir.rglob("*")
+                if p.is_file()
+            )
         )
         (work_dir / "main.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
         return MagicMock(returncode=0, stdout="", stderr="")
@@ -76,14 +79,14 @@ def test_compile_copies_only_current_project_files(tmp_path: Path) -> None:
         result = compile_project(
             project_id="proj_a",
             main_file="main.tex",
-            project_file_paths=["main.tex"],
+            project_file_paths=["main.tex", "figures/plot.png"],
             storage=storage,
             latexmk_bin="latexmk",
             timeout_seconds=10,
         )
 
     assert result.success is True
-    assert observed_files == ["main.tex"]
+    assert observed_files == ["figures/plot.png", "main.tex", "plot.png"]
     assert storage.compiled_pdf_path("proj_a").is_file()
 
 

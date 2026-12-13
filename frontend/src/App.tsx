@@ -3,6 +3,7 @@ import CodeMirror, { ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import { EditorView } from "@codemirror/view";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Download,
   FileCode2,
@@ -11,6 +12,7 @@ import {
   Home,
   ImagePlus,
   Loader2,
+  Pencil,
   Play,
   Plus,
   Save,
@@ -22,12 +24,14 @@ import {
   compileProject,
   compiledPdfUrl,
   createProject,
+  deleteImage,
   deleteProject,
   deleteProjectFile,
   getProject,
   listProjects,
   rawFileUrl,
   readTextFile,
+  renameImage,
   uploadImage,
   writeTextFile
 } from "./api";
@@ -82,6 +86,10 @@ export default function App() {
 
   const [showNewFileForm, setShowNewFileForm] = useState<boolean>(false);
   const [newFileName, setNewFileName] = useState<string>("");
+
+  const [renamingFigurePath, setRenamingFigurePath] = useState<string | null>(null);
+  const [renameFigureValue, setRenameFigureValue] = useState<string>("");
+  const [renamingBusy, setRenamingBusy] = useState<boolean>(false);
 
   const editorRef = useRef<ReactCodeMirrorRef>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -376,6 +384,61 @@ export default function App() {
       }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Failed to delete file.");
+    }
+  };
+
+  const handleStartRenameFigure = (fig: ProjectFileMeta) => {
+    setBannerError(null);
+    setRenamingFigurePath(fig.path);
+    setRenameFigureValue(fig.path.replace(/^figures\//, ""));
+  };
+
+  const handleSubmitRenameFigure = async (
+    e: React.FormEvent,
+    oldPath: string
+  ) => {
+    e.preventDefault();
+    if (!currentProject) return;
+    const trimmed = renameFigureValue.trim();
+    if (!trimmed) return;
+    setRenamingBusy(true);
+    setBannerError(null);
+    setBannerInfo(null);
+    try {
+      const updated = await renameImage(currentProject.id, oldPath, trimmed);
+      const refreshed = await getProject(currentProject.id);
+      setCurrentProject(refreshed);
+      setRenamingFigurePath(null);
+      setRenameFigureValue("");
+      if (updated.path !== oldPath) {
+        setBannerInfo(`Renamed ${oldPath} → ${updated.path}`);
+      }
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : "Failed to rename image."
+      );
+    } finally {
+      setRenamingBusy(false);
+    }
+  };
+
+  const handleDeleteFigure = async (path: string) => {
+    if (!currentProject) return;
+    setBannerError(null);
+    setBannerInfo(null);
+    try {
+      await deleteImage(currentProject.id, path);
+      if (renamingFigurePath === path) {
+        setRenamingFigurePath(null);
+        setRenameFigureValue("");
+      }
+      const refreshed = await getProject(currentProject.id);
+      setCurrentProject(refreshed);
+      setBannerInfo(`Deleted ${path} from workspace.`);
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : "Failed to delete image."
+      );
     }
   };
 
@@ -773,50 +836,105 @@ export default function App() {
                   sanitized for LaTeX.
                 </p>
               ) : (
-                figureFiles.map((fig) => (
-                  <div key={fig.id} className="figure-card">
-                    <div className="figure-row">
-                      {fig.kind === "image" && currentProject ? (
-                        <img
-                          className="figure-thumb"
-                          src={rawFileUrl(currentProject.id, fig.path)}
-                          alt={fig.path}
-                        />
-                      ) : (
-                        <div className="figure-pdf-thumb">PDF</div>
-                      )}
-                      <div className="figure-meta">
-                        <div className="figure-name" title={fig.path}>
-                          {fig.path.replace(/^figures\//, "")}
-                        </div>
-                        <div className="figure-size">
-                          {formatBytes(fig.size_bytes)}
+                figureFiles.map((fig) => {
+                  const isRenaming = renamingFigurePath === fig.path;
+                  return (
+                    <div key={fig.id} className="figure-card">
+                      <div className="figure-row">
+                        {fig.kind === "image" && currentProject ? (
+                          <img
+                            className="figure-thumb"
+                            src={rawFileUrl(currentProject.id, fig.path)}
+                            alt={fig.path}
+                          />
+                        ) : (
+                          <div className="figure-pdf-thumb">PDF</div>
+                        )}
+                        <div className="figure-meta">
+                          <div className="figure-name" title={fig.path}>
+                            {fig.path.replace(/^figures\//, "")}
+                          </div>
+                          <div className="figure-size">
+                            {fig.path} · {formatBytes(fig.size_bytes)}
+                          </div>
                         </div>
                       </div>
+
+                      {isRenaming ? (
+                        <form
+                          className="figure-rename-form"
+                          onSubmit={(e) => void handleSubmitRenameFigure(e, fig.path)}
+                        >
+                          <input
+                            className="text-input"
+                            value={renameFigureValue}
+                            onChange={(e) => setRenameFigureValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") {
+                                setRenamingFigurePath(null);
+                                setRenameFigureValue("");
+                              }
+                            }}
+                            disabled={renamingBusy}
+                            autoFocus
+                            aria-label="New figure filename"
+                          />
+                          <button
+                            type="submit"
+                            className="btn btn-primary btn-sm"
+                            disabled={renamingBusy}
+                            title="Save new name"
+                          >
+                            <Check size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            disabled={renamingBusy}
+                            title="Cancel rename"
+                            onClick={() => {
+                              setRenamingFigurePath(null);
+                              setRenameFigureValue("");
+                            }}
+                          >
+                            <X size={13} />
+                          </button>
+                        </form>
+                      ) : (
+                        <div className="figure-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ flex: 1, justifyContent: "center" }}
+                            onClick={() =>
+                              insertSnippetAtCursor(buildFigureSnippet(fig.path))
+                            }
+                          >
+                            <Plus size={13} />
+                            Insert
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            title={`Rename ${fig.path}`}
+                            onClick={() => handleStartRenameFigure(fig)}
+                          >
+                            <Pencil size={12} />
+                            Rename
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            title={`Delete ${fig.path} from workspace`}
+                            onClick={() => void handleDeleteFigure(fig.path)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    <div className="figure-actions">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ flex: 1, justifyContent: "center" }}
-                        onClick={() =>
-                          insertSnippetAtCursor(buildFigureSnippet(fig.path))
-                        }
-                      >
-                        <Plus size={13} />
-                        Insert Figure
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        title={`Delete ${fig.path}`}
-                        onClick={() => void handleDeleteFile(fig.path)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </aside>
